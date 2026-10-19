@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Take Review</title>
+<style>
+  :root { --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e4e2dc; --accent: #2f6fdb; --rec: #d23b2f; --good: #1f8a4c; --warn: #b26a00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --card: #1f1f1d; --ink: #ecebe7; --muted: #9a9892; --line: #33322f; --accent: #6f9df0; --rec: #ef6f61; --good: #4cc27c; --warn: #e2a54a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 24px 16px 40px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  h1 { font-size: 20px; margin: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 16px; }
+  .bar i { display: block; height: 100%; background: var(--good); transition: width .4s; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 26px 24px; }
+  .tag { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .text { font-size: 30px; line-height: 1.6; margin: 6px 0 10px; }
+  .text.long { font-size: 22px; }
+  .odd { color: var(--warn); text-decoration: underline wavy; text-underline-offset: 6px; }
+  .odd.missed { color: var(--rec); }
+  .heard { margin: 0 0 14px; }
+  .heard b { font-weight: 600; }
+  audio { width: 100%; margin: 6px 0 4px; }
+  textarea { width: 100%; font: inherit; font-size: 22px; line-height: 1.5; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); margin-top: 12px; display: none; }
+  textarea.show { display: block; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  .saved { margin-top: 14px; color: var(--good); font-weight: 600; min-height: 24px; }
+  .nav { display: flex; justify-content: space-between; margin-top: 14px; }
+  .done { font-size: 20px; color: var(--good); }
+  .help { font-size: 14px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>What did you actually say?</h1><span class="muted" id="count">…</span></div>
+  <div class="bar"><i id="progress" style="width:0%"></i></div>
+  <div class="card" id="card"><p class="muted">Loading…</p></div>
+  <p class="help muted">In these takes the checker heard some words differently (underlined). Listen, then tell it whether you read the sentence as written. A voice model learns from the text, so it has to match what you said, word for word.
+    <br><kbd>P</kbd> play again · <kbd>1</kbd> as written · <kbd>E</kbd> I said something else · <kbd>R</kbd> record it again · <kbd>←</kbd> <kbd>→</kbd> move</p>
+</main>
+<script>
+let items = [], at = 0, again = new Set(), editing = false;
+const $ = id => document.getElementById(id);
+function esc(t) { return t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+const langName = { ne: "Nepali", en: "English", mixed: "Mixed" };
+
+function answered(it) { return it.said || again.has(it.id); }
+
+function render() {
+  const done = items.filter(answered).length;
+  $("count").textContent = items.length ? `${done} of ${items.length} answered` : "";
+  $("progress").style.width = items.length ? `${100 * done / items.length}%` : "100%";
+  if (!items.length || at >= items.length) {
+    const asWritten = items.filter(i => i.said && i.said === i.text).length;
+    const edited = items.filter(i => i.said && i.said !== i.text).length;
+    $("card").innerHTML = `<div class="done">${items.length ? "All answered." : "Nothing to check."}</div>
+      <p>${asWritten} read as written, ${edited} corrected, ${again.size} to record again.</p>
+      ${again.size ? `<p><a href="/">Open the record page</a> to record ${again.size === 1 ? "that one" : "those"} again.</p>` : ""}
+      ${items.length ? `<div class="nav"><button onclick="go(-1)">← Back</button><span></span></div>` : ""}`;
+    return;
+  }
+  const it = items[at], odd = new Set(it.odd), long = it.text.length > 90;
+  const words = it.words.map((w, i) => odd.has(i)
+    ? `<span class="odd ${w.status === "missed" ? "missed" : ""}" title="${w.heard ? "heard: " + esc(w.heard) : "not heard"}">${esc(w.text)}</span>`
+    : esc(w.text)).join(" ");
+  let status = "";
+  if (again.has(it.id)) status = "Marked to record again.";
+  else if (it.said === it.text) status = "Saved: read as written.";
+  else if (it.said) status = `Saved: you said “${esc(it.said)}”`;
+  $("card").innerHTML = `
+    <div class="tag">${langName[it.lang] || it.lang} · ${it.set === "test" ? "held-out test" : "training"} · ${esc(it.file)}</div>
+    <div class="text ${long ? "long" : ""}">${words}</div>
+    <p class="heard muted">The checker heard: <b>${esc(it.heard)}</b>${it.extra_words ? ` (${it.extra_words} extra word${it.extra_words > 1 ? "s" : ""})` : ""}</p>
+    <audio id="player" controls autoplay src="/take/${encodeURIComponent(it.file)}"></audio>
+    <textarea id="edit" rows="${long ? 5 : 2}" spellcheck="false"></textarea>
+    <div class="buttons">
+      <button class="primary" id="asWritten" onclick="saveAsWritten()">I said it as written <kbd>1</kbd></button>
+      <button id="editBtn" onclick="startEdit()">I said something else <kbd>E</kbd></button>
+      <button id="againBtn" onclick="recordAgain()">Record it again <kbd>R</kbd></button>
+    </div>
+    <div class="saved">${status}</div>
+    <div class="nav"><button onclick="go(-1)" ${at ? "" : "disabled"}>← Back</button><button onclick="go(1)">Next →</button></div>`;
+  editing = false;
+}
+
+function go(step) { at = Math.max(0, Math.min(items.length, at + step)); render(); }
+
+function nextOpen() {
+  const later = items.findIndex((it, i) => i > at && !answered(it));
+  const any = items.findIndex(it => !answered(it));
+  at = later >= 0 ? later : any >= 0 ? any : items.length;
+  render();
+}
+
+async function save(text) {
+  const it = items[at];
+  const r = await fetch(`/api/said?id=${encodeURIComponent(it.id)}&file=${encodeURIComponent(it.file)}`, { method: "POST", body: text });
+  if (!r.ok) { $("card").querySelector(".saved").textContent = "Could not save: " + (await r.json()).error; return; }
+  it.said = text; again.delete(it.id);
+  nextOpen();
+}
+
+function saveAsWritten() { save(items[at].text); }
+
+function startEdit() {
+  const box = $("edit"), it = items[at];
+  if (editing) { const t = box.value.trim(); if (t) save(t); return; }
+  editing = true;
+  box.value = it.said || it.text;
+  box.classList.add("show");
+  box.focus();
+  $("editBtn").innerHTML = "Save what I said <kbd>⌘ Enter</kbd>";
+}
+
+async function recordAgain() {
+  const it = items[at];
+  await fetch(`/api/unkeep?id=${encodeURIComponent(it.id)}`, { method: "POST" });
+  again.add(it.id);
+  nextOpen();
+}
+
+document.addEventListener("keydown", e => {
+  if (editing) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); startEdit(); }
+    if (e.key === "Escape") { editing = false; render(); }
+    return;
+  }
+  if (at >= items.length && e.key !== "ArrowLeft") return;
+  const k = e.key.toLowerCase();
+  if (k === "p") { const p = $("player"); p.currentTime = 0; p.play(); }
+  else if (k === "1") saveAsWritten();
+  else if (k === "e") { e.preventDefault(); startEdit(); }
+  else if (k === "r") recordAgain();
+  else if (e.key === "ArrowRight") go(1);
+  else if (e.key === "ArrowLeft") go(-1);
+});
+
+fetch("/api/review").then(r => r.json()).then(list => {
+  items = list;
+  at = Math.max(0, items.findIndex(it => !answered(it)));
+  if (items.length && items.every(answered)) at = items.length;
+  render();
+});
+</script>
+</body>
+</html>

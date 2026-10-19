@@ -6,6 +6,9 @@ Takes are saved at the microphone's own rate (48 kHz on a Mac) as 24-bit WAV, ne
 in ~/Documents/JustNotes-lab/voice/<list name>/ (or $JUSTNOTES_LAB/voice/...). Each take is checked right away: level, room
 noise, an ending cut off, and whether Kriti (Nepali, mixed) or Whisper (English) heard the
 sentence as written. A good take is kept on its own; anything else waits for a decision.
+
+http://127.0.0.1:8766/review lists the kept takes where the checker heard some words differently, so
+the speaker can say what was really said (the text a voice model trains on must match the audio).
 """
 
 from __future__ import annotations
@@ -22,10 +25,10 @@ from math import gcd
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.signal import butter, resample_poly, sosfilt
 
 from just_notes.paths import model_home
-from just_notes.text.scoring import MISSED, score_take
+from just_notes.text.scoring import MISSED, OK, WordMark, devanagari_key, has_latin, score_take
 
 HERE = Path(__file__).parent
 PORT = 8766
@@ -41,6 +44,9 @@ def configure(sentences_file: Path) -> None:
     TAKES, LOG = OUT / "takes", OUT / "takes.jsonl"
 
 # What a usable take looks like. Speech sits ~20 dB under full scale; a quiet room is -60 dBFS or lower.
+# Levels are measured above 80 Hz: rumble under that (air conditioning, traffic, a desk) is below the
+# voice and filtered out later, and it made 31 of the first 216 takes look noisy.
+RUMBLE_HZ = 80
 NOISY_ROOM_DB = -50.0
 QUIET_SPEECH_DB = -35.0
 LOUD_PEAK_DB = -1.0
@@ -64,10 +70,17 @@ def load_engines() -> None:
     try:
         from faster_whisper import WhisperModel
 
-        _engines["whisper"] = WhisperModel(str(model_home("large-v3-turbo") / "large-v3-turbo"), device="cpu", compute_type="int8")
+        whisper = WhisperModel(str(model_home("large-v3-turbo") / "large-v3-turbo"), device="cpu", compute_type="int8")
+        _engines["whisper"] = whisper
+        _engines["no_digits"] = digit_tokens(whisper.hf_tokenizer)
     except Exception as e:  # English takes are then checked for level and noise only
         print(f"[Recorder] Whisper unavailable: {e}", file=sys.stderr)
     print("[Recorder] Checkers ready", flush=True)
+
+
+def digit_tokens(tokenizer) -> list:
+    """Whisper writes "7.40" for "seven forty"; with these tokens suppressed it spells numbers the way the sentences do."""
+    return [i for i in range(tokenizer.get_vocab_size()) if any(c.isdigit() or c in "%$£€" for c in tokenizer.decode([i]))]
 
 
 def heard(audio: np.ndarray, sr: int, lang: str) -> str:
@@ -76,9 +89,14 @@ def heard(audio: np.ndarray, sr: int, lang: str) -> str:
     if lang == "en":
         if "whisper" not in _engines:
             return ""
-        segments, _ = _engines["whisper"].transcribe(a16, language="en", beam_size=5, condition_on_previous_text=False)
-        return " ".join(s.text.strip() for s in segments)
+        segments, _ = _engines["whisper"].transcribe(a16, language="en", beam_size=5, condition_on_previous_text=False,
+                                                     suppress_tokens=[-1, *_engines.get("no_digits", [])])
+        return " ".join(s.text.strip() for s in segments).lstrip("* ")  # with digits barred it sometimes opens with "*"
     return _engines["kriti"].transcribe(a16, language="ne") if "kriti" in _engines else ""
+
+
+def without_rumble(audio: np.ndarray, sr: int) -> np.ndarray:
+    return sosfilt(butter(4, RUMBLE_HZ, "highpass", fs=sr, output="sos"), audio)
 
 
 def frame_db(audio: np.ndarray, sr: int) -> np.ndarray:
@@ -88,14 +106,14 @@ def frame_db(audio: np.ndarray, sr: int) -> np.ndarray:
 
 
 def room(audio: np.ndarray, sr: int) -> dict:
-    db = frame_db(audio, sr)
+    db = frame_db(without_rumble(audio, sr), sr)
     noise = float(np.percentile(db, 50))
     verdict = "quiet" if noise <= -60 else "ok" if noise <= NOISY_ROOM_DB else "noisy"
     return {"noise_db": round(noise, 1), "sr": sr, "verdict": verdict}
 
 
 def check(audio: np.ndarray, sr: int, sentence: dict) -> dict:
-    db = frame_db(audio, sr)
+    db = frame_db(without_rumble(audio, sr), sr)
     noise, speech = float(np.percentile(db, 10)), float(np.percentile(db, 95))
     peak = float(20 * np.log10(np.abs(audio).max() + 1e-9))
     # Still speaking when it stopped: the last 100 ms is near speech level and well above the room.
@@ -154,8 +172,10 @@ def log(event: dict) -> None:
         f.write(json.dumps({**event, "t": int(time.time())}, ensure_ascii=False) + "\n")
 
 
-def state() -> dict:
-    kept, skipped, last, room_check, takes = {}, set(), None, None, {}
+def folded() -> dict:
+    """The event log as it stands: kept take per sentence, skips, the last decision, the room check,
+    every take's check, and what the speaker said they really said in a take."""
+    kept, skipped, last, room_check, takes, said = {}, set(), None, None, {}, {}
     for e in events():
         kind = e["event"]
         if kind == "take":
@@ -168,6 +188,14 @@ def state() -> dict:
             kept.pop(e["id"], None); skipped.discard(e["id"])
         elif kind == "room":
             room_check = e
+        elif kind == "said":
+            said[e["file"]] = e["text"]
+    return {"kept": kept, "skipped": skipped, "last": last, "room": room_check, "takes": takes, "said": said}
+
+
+def state() -> dict:
+    f = folded()
+    kept, skipped, last, room_check, takes = f["kept"], f["skipped"], f["last"], f["room"], f["takes"]
     rows = sentences()
     left = [r for r in rows if r["id"] not in kept and r["id"] not in skipped]
     by = {}
@@ -178,6 +206,49 @@ def state() -> dict:
     return {"total": len(rows), "done": len(rows) - len(left), "skipped": len(skipped), "next": left[0] if left else None,
             "last": last, "minutes": by, "room": room_check, "ready": "kriti" in _engines,
             "out": str(OUT)}
+
+
+def mixed_words(text: str, heard_text: str) -> list:
+    """Mixed sentences are scored by sound, which forgives a changed vowel ("खुल्दैन" heard as "खोल्दैन").
+    Here each Nepali word must appear as heard, letter for letter. Kriti writes the English words in
+    Devanagari and joins the ending after them ("meeting मा" becomes "मिटिङमा"), so an ending after an
+    English word only has to end a heard word, and the English words are left to the speaker."""
+    heard_keys = [devanagari_key(w) for w in heard_text.split()]
+    written = text.split()
+    keys = [devanagari_key(w) for w in written]
+    marks = []
+    for i, w in enumerate(written):
+        key = keys[i]
+        after_english = i > 0 and has_latin(written[i - 1])
+        joined = {keys[i - 1] + key} if i > 0 else set()  # "एक पटक" heard as "एकपटक"
+        joined |= {key + keys[i + 1]} if i + 1 < len(written) else set()
+        found = has_latin(w) or not key or any(h == key or h in joined or (after_english and h.endswith(key)) for h in heard_keys)
+        marks.append(WordMark(w, OK if found else MISSED))
+    return marks
+
+
+def review_items() -> list:
+    """Kept takes where the checker heard a word differently or heard extra words. Only the speaker
+    knows whether that was the checker or a slip. English words inside Nepali sentences are left out:
+    Kriti writes them in Devanagari and the comparison misses some of those."""
+    f = folded()
+    items = []
+    for r in sentences():
+        name = f["kept"].get(r["id"])
+        heard_text = (f["takes"].get(name) or {}).get("heard") or ""
+        if not name or not heard_text:
+            continue
+        score = score_take(r["text"], heard_text, "en" if r["lang"] == "en" else "ne")
+        words, inserted = score.words, score.inserted
+        if r["lang"] == "mixed":
+            words, inserted = mixed_words(r["text"], heard_text), 0
+        odd = [i for i, w in enumerate(words) if w.status != OK and not (r["lang"] != "en" and has_latin(w.text))]
+        if not odd and not inserted:
+            continue
+        items.append({"id": r["id"], "lang": r["lang"], "set": r["set"], "file": name, "text": r["text"], "heard": heard_text,
+                      "words": [{"text": w.text, "status": w.status, "heard": w.heard} for w in words],
+                      "odd": odd, "extra_words": inserted, "said": f["said"].get(name)})
+    return items
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -192,6 +263,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/state"):
             return self._send(state())
+        if self.path.startswith("/api/review"):
+            return self._send(review_items())
+        if self.path.startswith("/review"):
+            return self._send((HERE / "review.html").read_bytes(), "text/html; charset=utf-8")
         if m := re.fullmatch(r"/take/([\w.-]+\.wav)", self.path):
             path = TAKES / m[1]
             return self._send(path.read_bytes(), "audio/wav") if path.exists() else self._send({}, code=404)
@@ -228,6 +303,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             log({"event": "skip", "id": sentence["id"]})
         elif url.path == "/api/unkeep":
             log({"event": "unkeep", "id": sentence["id"]})
+        elif url.path == "/api/said":  # the words really spoken in a kept take (the sentence itself if read as written)
+            text = body.decode("utf-8").strip()
+            if not text or q.get("file") != folded()["kept"].get(sentence["id"]):
+                return self._send({"error": "not the kept take"}, code=400)
+            log({"event": "said", "id": sentence["id"], "file": q["file"], "text": text})
+            return self._send(review_items())
         else:
             return self._send({"error": "unknown"}, code=404)
         return self._send(state())

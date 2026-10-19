@@ -81,3 +81,47 @@ def test_room_check_tells_quiet_from_noisy(lab):
     rng = np.random.default_rng(0)
     assert srv.room(rng.normal(0, 0.0003, SR * 2).astype(np.float32), SR)["verdict"] == "quiet"
     assert srv.room(rng.normal(0, 0.01, SR * 2).astype(np.float32), SR)["verdict"] == "noisy"
+
+
+def test_rumble_under_the_voice_does_not_count_as_noise(lab):
+    t = np.arange(SR * 2) / SR
+    hum = (0.01 * np.sin(2 * np.pi * 40 * t)).astype(np.float32)  # -40 dBFS at 40 Hz, like the air conditioning
+    assert srv.room(hum, SR)["verdict"] == "quiet"
+    take = _voice(2.0)
+    take = take + (0.01 * np.sin(2 * np.pi * 40 * np.arange(len(take)) / SR)).astype(np.float32)
+    assert srv.check(take, SR, lab[0])["good"]
+
+
+def test_whisper_is_kept_from_writing_digits():
+    class Tokenizer:
+        pieces = ["hello", " 7", ".40", " seven", "%", "<|0.00|>"]
+
+        def get_vocab_size(self):
+            return len(self.pieces)
+
+        def decode(self, ids):
+            return "" if self.pieces[ids[0]].startswith("<|") else self.pieces[ids[0]]  # special tokens decode to ""
+
+    assert srv.digit_tokens(Tokenizer()) == [1, 2, 4]
+
+
+def test_review_lists_kept_takes_heard_differently_until_answered(lab):
+    rows = lab + [{"id": "mx-001", "lang": "mixed", "set": "train", "text": "आजको meeting मा छलफल भयो।"}]
+    srv.SENTENCES.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    for row, file, heard in [(rows[0], "ne-001_1.wav", "म भोलि आउँछु"),           # heard as written
+                             (rows[1], "en-001_1.wav", "See you to see you tomorrow"),  # extra words
+                             (rows[2], "test-en-01_1.wav", "Thank you all"),
+                             (rows[3], "mx-001_1.wav", "आजको मिटिङमा छलफल भयो")]:  # English word written in Devanagari
+        srv.log({"event": "take", "id": row["id"], "file": file, "heard": heard, "secs": 2.0})
+        srv.log({"event": "keep", "id": row["id"], "file": file})
+    assert [i["id"] for i in srv.review_items()] == ["en-001"]
+    srv.log({"event": "said", "id": "en-001", "file": "en-001_1.wav", "text": "See you to see you tomorrow."})
+    item = srv.review_items()[0]
+    assert item["said"] == "See you to see you tomorrow."  # still listed, now with the answer
+    srv.log({"event": "unkeep", "id": "en-001"})  # "record it again"
+    assert srv.review_items() == [] and srv.state()["next"]["id"] == "en-001"
+
+
+def test_mixed_takes_compare_nepali_words_letter_by_letter():
+    marks = srv.mixed_words("Server down भएकाले website एक पटक खुल्दैन।", "सर्भर डाउन भएकोले वेबसाइट एकपटक खुल्दैन")
+    assert [m.text for m in marks if m.status != srv.OK] == ["भएकाले"]
