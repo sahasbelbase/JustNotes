@@ -89,8 +89,9 @@ def heard(audio: np.ndarray, sr: int, lang: str) -> str:
     if lang == "en":
         if "whisper" not in _engines:
             return ""
+        # temperature 0 only: Whisper's fallback samples at random, so a take could pass once and fail the next time
         segments, _ = _engines["whisper"].transcribe(a16, language="en", beam_size=5, condition_on_previous_text=False,
-                                                     suppress_tokens=[-1, *_engines.get("no_digits", [])])
+                                                     temperature=0.0, suppress_tokens=[-1, *_engines.get("no_digits", [])])
         return " ".join(s.text.strip() for s in segments).lstrip("* ")  # with digits barred it sometimes opens with "*"
     return _engines["kriti"].transcribe(a16, language="ne") if "kriti" in _engines else ""
 
