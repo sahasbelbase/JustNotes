@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Recording</title>
+<style>
+  :root { --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e4e2dc; --accent: #2f6fdb; --rec: #d23b2f; --good: #1f8a4c; --warn: #b26a00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --card: #1f1f1d; --ink: #ecebe7; --muted: #9a9892; --line: #33322f; --accent: #6f9df0; --rec: #ef6f61; --good: #4cc27c; --warn: #e2a54a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 24px 16px 40px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  h1 { font-size: 20px; margin: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 6px; }
+  .bar i { display: block; height: 100%; background: var(--good); transition: width .4s; }
+  .stats { font-size: 13px; color: var(--muted); margin-bottom: 16px; min-height: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 26px 24px; text-align: center; }
+  .tag { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .text { font-size: 34px; line-height: 1.45; margin: 6px 0 4px; }
+  .text.long { font-size: 24px; text-align: left; }
+  .state { margin-top: 18px; font-weight: 600; min-height: 24px; }
+  .state.rec { color: var(--rec); }
+  .meter { height: 10px; width: 280px; max-width: 100%; margin: 12px auto 0; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--rec); transition: width .06s; }
+  .buttons { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; min-width: 200px; }
+  button.primary.rec { background: var(--rec); border-color: var(--rec); }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  .result { margin-top: 18px; text-align: left; border-top: 1px solid var(--line); padding-top: 14px; display: none; }
+  .result.show { display: block; }
+  .words { font-size: 20px; line-height: 1.7; }
+  .w-misheard { color: var(--warn); text-decoration: underline wavy; }
+  .w-missed { color: var(--rec); text-decoration: line-through; }
+  .problems { color: var(--warn); margin: 8px 0 0; padding-left: 18px; }
+  .ok { color: var(--good); font-weight: 600; }
+  .tips { font-size: 14px; margin-top: 18px; }
+  .tips li { margin: 3px 0; }
+  .done { font-size: 22px; color: var(--good); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>Read each sentence aloud</h1><span class="muted" id="count">…</span></div>
+  <div class="bar"><i id="progress" style="width:0%"></i></div>
+  <div class="stats" id="stats"></div>
+
+  <div class="card" id="roomCard">
+    <div class="tag">First, a room check</div>
+    <p>Press the button, then stay quiet for 5 seconds. This measures the background noise and the microphone's sample rate.</p>
+    <div class="meter"><i id="roomLevel"></i></div>
+    <div class="state" id="roomState"></div>
+    <div class="buttons"><button class="primary" id="roomBtn">Check the room</button><button id="startBtn" disabled>Start reading</button></div>
+  </div>
+
+  <div class="card" id="card" style="display:none">
+    <div class="tag" id="tag"></div>
+    <div class="text" id="text">Loading…</div>
+    <div class="state" id="state">Press <kbd>Space</kbd> to start, and <kbd>Space</kbd> again when you finish</div>
+    <div class="meter"><i id="level"></i></div>
+    <div class="buttons">
+      <button class="primary" id="recBtn">Start recording</button>
+      <button id="playBtn" disabled>Play (P)</button>
+      <button id="keepBtn" disabled>Keep anyway (K)</button>
+      <button id="backBtn" title="Record the previous sentence again">Redo previous (B)</button>
+      <button id="skipBtn">Skip (S)</button>
+    </div>
+    <div class="result" id="result"></div>
+  </div>
+
+  <ul class="tips muted">
+    <li>Quiet room, fans and AC off. Set the Mac's mic mode (Control Center) to <b>Standard</b>, not Voice Isolation. No AirPods.</li>
+    <li>Keep the same distance every time, about a hand-span from the mic. Read naturally, as if telling a friend.</li>
+    <li>Say exactly what is written, fillers and all. If you stumble, press <kbd>Space</kbd> again and read it once more.</li>
+    <li>Recording keeps going for half a second after you press <kbd>Space</kbd>, so finish the last word calmly.</li>
+    <li>Take a break every 20 to 25 minutes and drink some water. Everything stays on this Mac.</li>
+  </ul>
+</main>
+<script>
+const PRE_SEC = 0.3, TAIL_MS = 600, ROOM_SEC = 5;
+const $ = id => document.getElementById(id);
+const NAMES = { ne: "Nepali", en: "English", mixed: "Nepali + English" };
+let ctx = null, rate = 0, device = "", mode = "idle", buf = [], pre = [], preLen = 0;
+let state = null, current = null, lastTake = null, pending = null, busy = false, sessionStart = Date.now();
+
+async function openMic() {
+  if (ctx) return;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  device = stream.getAudioTracks()[0].label || "";
+  ctx = new AudioContext();  // the device's own rate: no resampling
+  rate = ctx.sampleRate;
+  const code = "class Tap extends AudioWorkletProcessor { process(i) { const c = i[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } } registerProcessor('tap', Tap);";
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+  const node = new AudioWorkletNode(ctx, "tap");
+  node.port.onmessage = e => onAudio(e.data);
+  ctx.createMediaStreamSource(stream).connect(node);
+  node.connect(ctx.destination);  // outputs silence; keeps the node running
+}
+
+function onAudio(chunk) {
+  let peak = 0;
+  for (let i = 0; i < chunk.length; i += 8) peak = Math.max(peak, Math.abs(chunk[i]));
+  const width = `${Math.min(100, peak * 160)}%`;
+  $("level").style.width = width; $("roomLevel").style.width = width;
+  if (mode === "idle") {  // keep the last PRE_SEC so the first sound is never cut
+    pre.push(chunk); preLen += chunk.length;
+    while (preLen - pre[0].length > PRE_SEC * rate) preLen -= pre.shift().length;
+  } else {
+    buf.push(chunk);
+  }
+}
+
+function joined(pieces) {
+  const n = pieces.reduce((a, p) => a + p.length, 0), out = new Float32Array(n);
+  let o = 0; for (const p of pieces) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", body: body === undefined ? "" : body });
+  return r.json();
+}
+
+// Room check
+$("roomBtn").onclick = async () => {
+  try { await openMic(); } catch (e) { $("roomState").textContent = "Microphone not available: allow microphone access for this page, then reload."; return; }
+  $("roomBtn").disabled = true; mode = "room"; buf = [];
+  for (let s = ROOM_SEC; s > 0; s--) { $("roomState").textContent = `Stay quiet… ${s}`; await new Promise(r => setTimeout(r, 1000)); }
+  mode = "idle";
+  const r = await post(`/api/room?sr=${rate}&device=${encodeURIComponent(device)}`, joined(buf).buffer);
+  const say = { quiet: "Quiet room. Good for recording.", ok: "Usable, but quieter would be better (turn off fans, close the window).", noisy: "Too noisy for a voice model. Find a quieter spot if you can." }[r.verdict];
+  const rateNote = rate === 48000 ? "" : ` Note: the mic runs at ${rate} Hz, not 48000.`;
+  $("roomState").innerHTML = `Background noise ${r.noise_db} dBFS (good is −60 or lower) · ${rate} Hz · ${device || "microphone"}<br><span class="${r.verdict === "noisy" ? "" : "ok"}">${say}</span>${rateNote}`;
+  $("roomBtn").disabled = false; $("roomBtn").textContent = "Check again"; $("startBtn").disabled = false;
+};
+$("startBtn").onclick = () => { $("roomCard").style.display = "none"; $("card").style.display = ""; };
+
+function show(s) {
+  state = s;
+  $("count").textContent = `${s.done} / ${s.total}`;
+  $("progress").style.width = `${100 * s.done / s.total}%`;
+  const mins = Object.entries(s.minutes).map(([k, v]) => `${k}: ${v} min`).join(" · ");
+  const breakNote = (Date.now() - sessionStart) > 25 * 60000 ? " · You've been at it 25 minutes: time for a short break." : "";
+  $("stats").textContent = (mins ? `Kept so far: ${mins}` : "") + breakNote;
+  $("backBtn").disabled = s.last === null;
+  current = s.next;
+  if (!current) {
+    $("card").innerHTML = `<div class="done">All done. Thank you!</div><p class="muted">Takes are in ${s.out}. You can close this tab.</p>`;
+    return;
+  }
+  $("tag").textContent = NAMES[current.lang] || current.lang;
+  $("text").textContent = current.text;
+  $("text").className = "text" + (current.text.length > 120 ? " long" : "");
+}
+
+function setRecording(on) {
+  $("recBtn").textContent = on ? "Stop (Space)" : "Start recording";
+  $("recBtn").classList.toggle("rec", on);
+  $("state").textContent = on ? "● Recording… read the sentence" : "";
+  $("state").className = "state" + (on ? " rec" : "");
+}
+
+async function start() {
+  await openMic();
+  buf = pre.slice(); mode = "take";
+  pending = null; $("keepBtn").disabled = true; $("result").className = "result";
+  setRecording(true);
+}
+
+async function stop() {
+  busy = true;
+  $("state").textContent = "Finishing…";
+  await new Promise(r => setTimeout(r, TAIL_MS));
+  mode = "idle"; pre = []; preLen = 0;
+  setRecording(false);
+  const audio = joined(buf);
+  if (audio.length < 0.6 * rate) { $("state").textContent = "That was too short. Press Space and try again."; busy = false; return; }
+  $("state").textContent = "Checking…";
+  const said = current;
+  const r = await post(`/api/take?id=${encodeURIComponent(said.id)}&sr=${rate}`, audio.buffer);
+  lastTake = r.file; $("playBtn").disabled = false;
+  renderResult(said, r);
+  if (r.good) {
+    $("state").innerHTML = `<span class="ok">Saved ✓</span> Next one:`;
+    show(r.state);
+  } else {
+    pending = { id: said.id, file: r.file };
+    $("keepBtn").disabled = false;
+    $("state").textContent = "Check this take: press Space to record it again, or K to keep it.";
+  }
+  busy = false;
+}
+
+function esc(t) { return t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function renderResult(said, r) {
+  const words = r.words.length
+    ? r.words.map(w => w.status === "ok" ? esc(w.text) : `<span class="w-${w.status}" title="${esc(w.heard || "not heard")}">${esc(w.text)}</span>`).join(" ")
+    : esc(said.text);
+  const problems = r.problems.length ? `<ul class="problems">${r.problems.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : "";
+  $("result").innerHTML = `<div class="small muted">Last take (${esc(said.id)}): ${r.secs} s · noise ${r.noise_db} dBFS · speech ${r.speech_db} dBFS · peak ${r.peak_db} dBFS${r.accuracy === null ? "" : ` · heard right ${Math.round(r.accuracy * 100)}%`}${r.extra_words ? ` · ${r.extra_words} extra words` : ""}</div>
+    <div class="words">${words}</div>
+    <div class="small muted">Heard: ${esc(r.heard || "(no checker for this one yet)")}</div>${problems}`;
+  $("result").className = "result show";
+}
+
+async function toggle() {
+  if (busy || !current) return;
+  try { mode === "take" ? await stop() : await start(); }
+  catch (e) { $("state").textContent = "Microphone not available: allow microphone access for this page, then reload."; busy = false; mode = "idle"; }
+}
+
+$("recBtn").onclick = toggle;
+$("playBtn").onclick = () => { if (lastTake) new Audio(`/take/${lastTake}`).play(); };
+$("keepBtn").onclick = async () => { if (pending && !busy) { show(await post(`/api/keep?id=${encodeURIComponent(pending.id)}&file=${encodeURIComponent(pending.file)}`)); pending = null; $("keepBtn").disabled = true; $("state").innerHTML = `<span class="ok">Kept ✓</span> Next one:`; } };
+$("skipBtn").onclick = async () => { if (mode !== "take" && current && !busy) { pending = null; $("keepBtn").disabled = true; show(await post(`/api/skip?id=${encodeURIComponent(current.id)}`)); } };
+$("backBtn").onclick = async () => { if (mode !== "take" && state && state.last !== null && !busy) { pending = null; $("keepBtn").disabled = true; show(await post(`/api/unkeep?id=${encodeURIComponent(state.last)}`)); $("state").textContent = "Read this one again."; } };
+document.addEventListener("keydown", e => {
+  if ($("card").style.display === "none") return;
+  if (e.code === "Space") { e.preventDefault(); toggle(); }
+  else if (e.key === "p" || e.key === "P") $("playBtn").click();
+  else if (e.key === "k" || e.key === "K") $("keepBtn").click();
+  else if (e.key === "b" || e.key === "B") $("backBtn").click();
+  else if (e.key === "s" || e.key === "S") $("skipBtn").click();
+});
+fetch("/api/state").then(r => r.json()).then(s => {
+  show(s);
+  if (s.room) { $("roomState").textContent = `Last room check: ${s.room.noise_db} dBFS at ${s.room.sr} Hz.`; $("startBtn").disabled = false; }
+});
+</script>
+</body>
+</html>

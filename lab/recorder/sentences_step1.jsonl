@@ -1,0 +1,154 @@
+{"id": "ne-001", "lang": "ne", "set": "train", "text": "आज बिहान सात बजे नै उठेर म हिँड्न निस्किएँ।"}
+{"id": "ne-002", "lang": "ne", "set": "train", "text": "हाम्रो टिमको बैठक हरेक बिहीबार दिउँसो तीन बजे हुन्छ।"}
+{"id": "ne-003", "lang": "ne", "set": "train", "text": "मलाई लाग्छ, यो योजना अर्को महिनासम्म सकिँदैन।"}
+{"id": "ne-004", "lang": "ne", "set": "train", "text": "तपाईंले पठाउनुभएको फाइल मैले अहिलेसम्म खोलेको छैन।"}
+{"id": "ne-005", "lang": "ne", "set": "train", "text": "भोलि पानी पर्छ कि भनेर म छाता बोकेर जाँदैछु।"}
+{"id": "ne-006", "lang": "ne", "set": "train", "text": "घरमा पाहुना आउनुभएकाले आज म चाँडै निस्कनुपर्छ।"}
+{"id": "test-ne-01", "lang": "ne", "set": "test", "text": "गाउँको पुरानो पिपलको रुखमुनि बसेर बुढापाकाहरू गफ गर्छन्।"}
+{"id": "test-ne-02", "lang": "ne", "set": "test", "text": "यो महिनाको बिजुलीको बिल अघिल्लो महिनाभन्दा धेरै आयो।"}
+{"id": "test-ne-03", "lang": "ne", "set": "test", "text": "हाम्रो टोलमा नयाँ पुस्तकालय खुलेको छ, के तपाईं त्यहाँ जानुभएको छ?"}
+{"id": "ne-007", "lang": "ne", "set": "train", "text": "यो किताब मैले तीन पटक पढिसकेँ, तैपनि फेरि पढ्न मन लाग्छ।"}
+{"id": "ne-008", "lang": "ne", "set": "train", "text": "के तपाईं शुक्रबारसम्म यो काम सिध्याउन सक्नुहुन्छ?"}
+{"id": "ne-009", "lang": "ne", "set": "train", "text": "हिजो साँझ आमाले मासुभात र गुन्द्रुकको अचार बनाउनुभएको थियो।"}
+{"id": "ne-010", "lang": "ne", "set": "train", "text": "पोखराको फेवाताल किनारमा बसेर चिया खाँदा मन शान्त हुन्छ।"}
+{"id": "en-001", "lang": "en", "set": "train", "text": "Let's start with a quick update from everyone before we get into the budget."}
+{"id": "en-002", "lang": "en", "set": "train", "text": "I think we should push the release to Thursday, not Wednesday."}
+{"id": "en-003", "lang": "en", "set": "train", "text": "Could you share the slides after the meeting?"}
+{"id": "en-004", "lang": "en", "set": "train", "text": "The client was happy with the demo, but they want a cheaper plan."}
+{"id": "test-en-01", "lang": "en", "set": "test", "text": "The meeting ran late because nobody could agree on the schedule."}
+{"id": "test-en-02", "lang": "en", "set": "test", "text": "Could you double check the figures before we send them?"}
+{"id": "en-005", "lang": "en", "set": "train", "text": "My flight lands in Kathmandu at seven forty in the evening."}
+{"id": "en-006", "lang": "en", "set": "train", "text": "We fixed the login bug, and the tests are passing again."}
+{"id": "en-007", "lang": "en", "set": "train", "text": "Honestly, I didn't expect the numbers to be this good."}
+{"id": "mx-001", "lang": "mixed", "set": "train", "text": "आजको meeting मा हामीले budget को बारेमा छलफल गर्यौँ।"}
+{"id": "mx-002", "lang": "mixed", "set": "train", "text": "Deadline अर्को Friday सम्म extend गर्न सकिन्छ कि?"}
+{"id": "mx-003", "lang": "mixed", "set": "train", "text": "मैले presentation को final version email गरिदिएँ।"}
+{"id": "test-mx-01", "lang": "mixed", "set": "test", "text": "Next week को meeting मा roadmap finalize गर्नुपर्छ।"}
+{"id": "mx-004", "lang": "mixed", "set": "train", "text": "यो feature अझै testing मा छ, release गर्न मिल्दैन।"}
+{"id": "ne-011", "lang": "ne", "set": "train", "text": "बजेटको बारेमा अझै अन्तिम निर्णय भएको छैन।"}
+{"id": "ne-012", "lang": "ne", "set": "train", "text": "सुरेशले नयाँ डिजाइन बुधबारसम्म तयार गर्ने जिम्मा लिनुभयो।"}
+{"id": "ne-013", "lang": "ne", "set": "train", "text": "अफिसको इन्टरनेट आज बिहानदेखि नै ढिलो चलिरहेको छ।"}
+{"id": "ne-014", "lang": "ne", "set": "train", "text": "मेरो भाइ अहिले धरानमा इन्जिनियरिङ पढ्दैछ।"}
+{"id": "ne-015", "lang": "ne", "set": "train", "text": "यस पटकको दसैँमा हामी सबै गाउँ जाने सोचमा छौँ।"}
+{"id": "ne-016", "lang": "ne", "set": "train", "text": "अर्को हप्ताको भेटघाट सोमबारको सट्टा मङ्गलबार सारौँ।"}
+{"id": "test-ne-04", "lang": "ne", "set": "test", "text": "हामी यो परियोजना असार मसान्तसम्म सक्ने लक्ष्य राख्छौँ।"}
+{"id": "test-ne-05", "lang": "ne", "set": "test", "text": "भान्सामा दूध उम्लिएर पोखियो।"}
+{"id": "test-ne-06", "lang": "ne", "set": "test", "text": "मैले यो निर्णयको विरोध गरेको होइन, केवल प्रश्न सोधेको हुँ।"}
+{"id": "ne-017", "lang": "ne", "set": "train", "text": "ग्राहकले हामीसँग अझै दुई हप्ता समय माग्नुभएको छ।"}
+{"id": "ne-018", "lang": "ne", "set": "train", "text": "झरीको मौसममा बाटो चिप्लो हुने भएकाले बिस्तारै हिँड्नू।"}
+{"id": "ne-019", "lang": "ne", "set": "train", "text": "उहाँले फोन उठाउनुभएन, सायद बैठकमा हुनुहुन्छ होला।"}
+{"id": "ne-020", "lang": "ne", "set": "train", "text": "पहिलो चरणको परीक्षण सफल भयो, तर दोस्रोमा केही समस्या देखियो।"}
+{"id": "en-008", "lang": "en", "set": "train", "text": "Please don't merge anything until the review is done."}
+{"id": "en-009", "lang": "en", "set": "train", "text": "She'll take care of the invoices, and I'll handle the contracts."}
+{"id": "en-010", "lang": "en", "set": "train", "text": "What time works best for you on Monday?"}
+{"id": "en-011", "lang": "en", "set": "train", "text": "The weather in the hills changes very quickly in the afternoon."}
+{"id": "test-en-03", "lang": "en", "set": "test", "text": "I don't think we should hire anyone until next quarter."}
+{"id": "test-en-04", "lang": "en", "set": "test", "text": "The river was so cold that we couldn't stay in it for long."}
+{"id": "en-012", "lang": "en", "set": "train", "text": "I'm not sure that's the right approach, but let's try it for a week."}
+{"id": "en-013", "lang": "en", "set": "train", "text": "Three things went well this sprint, and two things didn't."}
+{"id": "en-014", "lang": "en", "set": "train", "text": "Thanks for staying late yesterday, it really helped."}
+{"id": "mx-005", "lang": "mixed", "set": "train", "text": "Client ले नयाँ requirement पठाएको छ, एक पटक हेर्नुस् न।"}
+{"id": "mx-006", "lang": "mixed", "set": "train", "text": "Server down भएकाले website खुल्दैन।"}
+{"id": "mx-007", "lang": "mixed", "set": "train", "text": "Sprint planning भोलि बिहान दस बजे गरौँ।"}
+{"id": "test-mx-02", "lang": "mixed", "set": "test", "text": "यो issue लाई high priority मा राख्नुस्।"}
+{"id": "mx-008", "lang": "mixed", "set": "train", "text": "मेरो laptop को battery छिटो सकिन्छ, charger ल्याउन बिर्सिएँ।"}
+{"id": "ne-021", "lang": "ne", "set": "train", "text": "मलाई पिरो खाना मन पर्छ, तर धेरै पिरो चाहिँ खान सक्दिनँ।"}
+{"id": "ne-022", "lang": "ne", "set": "train", "text": "ठमेलको त्यो सानो पसलमा सबैभन्दा मीठो चाउमिन पाइन्छ।"}
+{"id": "ne-023", "lang": "ne", "set": "train", "text": "रिपोर्टमा भएका गल्तीहरू सच्याएर साँझसम्म पठाउँछु।"}
+{"id": "ne-024", "lang": "ne", "set": "train", "text": "यो वर्ष हाम्रो कम्पनीले पच्चीस जना नयाँ कर्मचारी भर्ना गर्छ।"}
+{"id": "ne-025", "lang": "ne", "set": "train", "text": "बुबा हरेक बिहान रेडियोमा समाचार सुन्नुहुन्छ।"}
+{"id": "ne-026", "lang": "ne", "set": "train", "text": "के यो बसले बालाजु हुँदै जान्छ?"}
+{"id": "test-ne-07", "lang": "ne", "set": "test", "text": "चितवनको जङ्गलमा हामीले गैँडा र मृग देख्यौँ।"}
+{"id": "test-ne-08", "lang": "ne", "set": "test", "text": "अर्को बैठकमा सबैले आ-आफ्नो प्रगति विवरण ल्याउनुहोला।"}
+{"id": "test-ne-09", "lang": "ne", "set": "test", "text": "उसले कहिल्यै झूट बोलेन, त्यसैले सबैले उसलाई विश्वास गर्छन्।"}
+{"id": "ne-027", "lang": "ne", "set": "train", "text": "मैले भनेको कुरा तिमीले गलत बुझ्यौ जस्तो लाग्छ।"}
+{"id": "ne-028", "lang": "ne", "set": "train", "text": "डाक्टरले दिनमा तीन पटक औषधि खानु भन्नुभएको छ।"}
+{"id": "ne-029", "lang": "ne", "set": "train", "text": "हामीले खर्च घटाउनुपर्छ, नत्र अर्को त्रैमासिकमा घाटा हुन्छ।"}
+{"id": "ne-030", "lang": "ne", "set": "train", "text": "ढोका बन्द गर्न नबिर्सनू, बाहिर धेरै हावा चलिरहेको छ।"}
+{"id": "en-015", "lang": "en", "set": "train", "text": "The database migration took longer than we thought."}
+{"id": "en-016", "lang": "en", "set": "train", "text": "Can you remind me what we decided about the pricing?"}
+{"id": "en-017", "lang": "en", "set": "train", "text": "We'll need at least two more designers by the end of the year."}
+{"id": "en-018", "lang": "en", "set": "train", "text": "He usually walks to the office, even when it rains."}
+{"id": "test-en-05", "lang": "en", "set": "test", "text": "Let's keep the summary short and put the details in the appendix."}
+{"id": "test-en-06", "lang": "en", "set": "test", "text": "My grandmother tells the best stories about her childhood."}
+{"id": "en-019", "lang": "en", "set": "train", "text": "That's a great idea, let's write it down so we don't forget."}
+{"id": "en-020", "lang": "en", "set": "train", "text": "The new feature works on the Mac, but it crashes on Windows."}
+{"id": "en-021", "lang": "en", "set": "train", "text": "I'd rather keep the old version until we have more feedback."}
+{"id": "mx-009", "lang": "mixed", "set": "train", "text": "Report मा केही graph थप्दा राम्रो देखिन्छ।"}
+{"id": "mx-010", "lang": "mixed", "set": "train", "text": "हामीले design team लाई feedback दिन बाँकी छ।"}
+{"id": "mx-011", "lang": "mixed", "set": "train", "text": "यो bug production मा मात्र आउँछ, local मा आउँदैन।"}
+{"id": "test-mx-03", "lang": "mixed", "set": "test", "text": "मैले spreadsheet share गरेको छु, comment गर्नुस् है।"}
+{"id": "mx-012", "lang": "mixed", "set": "train", "text": "Interview का लागि तीन जना candidate shortlist भएका छन्।"}
+{"id": "ne-031", "lang": "ne", "set": "train", "text": "नेपालको उत्तरमा हिमाल र दक्षिणमा तराईको समथर भूभाग छ।"}
+{"id": "ne-032", "lang": "ne", "set": "train", "text": "यो प्रस्तावमा मेरो सहमति छ, तर समयसीमा अलि छोटो भयो।"}
+{"id": "ne-033", "lang": "ne", "set": "train", "text": "उनी हरेक शनिबार बिहान स्वयम्भूको डाँडा चढ्छन्।"}
+{"id": "ne-034", "lang": "ne", "set": "train", "text": "कति राम्रो! तिमीले त साँच्चै कमाल गर्यौ।"}
+{"id": "ne-035", "lang": "ne", "set": "train", "text": "ग्यास सकिएकोले आज खाना ढिलो पाक्छ।"}
+{"id": "ne-036", "lang": "ne", "set": "train", "text": "मेरो फोनको स्क्रिन फुटेको छ, बनाउन पठाउनुपर्छ।"}
+{"id": "test-ne-10", "lang": "ne", "set": "test", "text": "मोबाइलको ब्याट्री दस प्रतिशत मात्र बाँकी छ।"}
+{"id": "test-ne-11", "lang": "ne", "set": "test", "text": "काठमाडौँबाट जनकपुर जान रातको बस लिनु सजिलो हुन्छ।"}
+{"id": "test-ne-12", "lang": "ne", "set": "test", "text": "यो कामका लागि हामीसँग पर्याप्त मान्छे छैनन्।"}
+{"id": "ne-037", "lang": "ne", "set": "train", "text": "प्रशिक्षण कार्यक्रम असोज पन्ध्र गतेदेखि सुरु हुन्छ।"}
+{"id": "ne-038", "lang": "ne", "set": "train", "text": "ऋण तिर्ने अन्तिम मिति अर्को महिनाको पाँच गते हो।"}
+{"id": "ne-039", "lang": "ne", "set": "train", "text": "छिमेकीको कुकुर रातभरि भुकिरह्यो, निद्रै लागेन।"}
+{"id": "ne-040", "lang": "ne", "set": "train", "text": "हामी निर्णय गर्नुअघि विशेषज्ञहरूको राय पनि सुन्न चाहन्छौँ।"}
+{"id": "en-022", "lang": "en", "set": "train", "text": "Our team grew from four people to twelve in just one year."}
+{"id": "en-023", "lang": "en", "set": "train", "text": "Who's going to follow up with the vendor this week?"}
+{"id": "en-024", "lang": "en", "set": "train", "text": "The bridge near our village was finally rebuilt last spring."}
+{"id": "en-025", "lang": "en", "set": "train", "text": "If the server goes down again, call me right away."}
+{"id": "test-en-07", "lang": "en", "set": "test", "text": "We've decided to switch suppliers starting next month."}
+{"id": "test-en-08", "lang": "en", "set": "test", "text": "Please call the bank and ask why the payment was rejected."}
+{"id": "en-026", "lang": "en", "set": "train", "text": "I've already sent the agenda, so please check your email."}
+{"id": "en-027", "lang": "en", "set": "train", "text": "The children were laughing and playing in the yard all evening."}
+{"id": "en-028", "lang": "en", "set": "train", "text": "We can't afford another delay, the launch date is fixed."}
+{"id": "mx-013", "lang": "mixed", "set": "train", "text": "Office को wifi password परिवर्तन भएको छ।"}
+{"id": "mx-014", "lang": "mixed", "set": "train", "text": "Invoice पठाउनुअघि manager को approval चाहिन्छ।"}
+{"id": "mx-015", "lang": "mixed", "set": "train", "text": "मलाई लाग्छ यो approach ले performance राम्रो गर्छ।"}
+{"id": "test-mx-04", "lang": "mixed", "set": "test", "text": "Launch date फेरि postpone भयो भने client खुसी हुँदैन।"}
+{"id": "mx-016", "lang": "mixed", "set": "train", "text": "Weekend मा हामी hiking जाने plan बनाउँदैछौँ।"}
+{"id": "ne-041", "lang": "ne", "set": "train", "text": "यो सफ्टवेयर पुरानो कम्प्युटरमा राम्ररी चल्दैन।"}
+{"id": "ne-042", "lang": "ne", "set": "train", "text": "आजको खाजामा सेलरोटी र आलुको तरकारी छ।"}
+{"id": "ne-043", "lang": "ne", "set": "train", "text": "उनले भनिन्, \"म भोलि बिहान दस बजे आउँछु।\""}
+{"id": "ne-044", "lang": "ne", "set": "train", "text": "हजुरबुवा नब्बे वर्ष पुग्नुभयो, तर अझै पनि खेतमा काम गर्नुहुन्छ।"}
+{"id": "ne-045", "lang": "ne", "set": "train", "text": "कृपया बैठकमा आउँदा आफ्नो ल्यापटप पनि ल्याउनुहोला।"}
+{"id": "ne-046", "lang": "ne", "set": "train", "text": "विद्यालयको भवन भूकम्पपछि फेरि बनाइयो।"}
+{"id": "test-ne-13", "lang": "ne", "set": "test", "text": "वसन्त ऋतुमा डाँडाभरि लालीगुराँस फुल्छ।"}
+{"id": "test-ne-14", "lang": "ne", "set": "test", "text": "के तपाईंले बैठकको टिपोट सबैलाई पठाइसक्नुभयो?"}
+{"id": "test-ne-15", "lang": "ne", "set": "test", "text": "म अहिले व्यस्त छु, एक घण्टापछि फोन गर्छु।"}
+{"id": "ne-047", "lang": "ne", "set": "train", "text": "यो सडकमा साँझ छ बजेपछि धेरै जाम हुन्छ।"}
+{"id": "ne-048", "lang": "ne", "set": "train", "text": "तिमीलाई कुन रङ मन पर्छ, निलो कि हरियो?"}
+{"id": "ne-049", "lang": "ne", "set": "train", "text": "ग्राहक सेवा विभागले सबै गुनासा एक हप्ताभित्र सम्बोधन गर्नेछ।"}
+{"id": "ne-050", "lang": "ne", "set": "train", "text": "मैले उसलाई तीन पटक सम्झाएँ, तैपनि उसले बिर्सियो।"}
+{"id": "en-029", "lang": "en", "set": "train", "text": "Maybe we should ask Priya, she knows this system better than anyone."}
+{"id": "en-030", "lang": "en", "set": "train", "text": "The quarterly report shows a small rise in sales."}
+{"id": "en-031", "lang": "en", "set": "train", "text": "Wow, that was much faster than I expected!"}
+{"id": "en-032", "lang": "en", "set": "train", "text": "Let's move the stand-up to nine thirty from tomorrow."}
+{"id": "test-en-09", "lang": "en", "set": "test", "text": "It's a small change, but users will notice it immediately."}
+{"id": "test-en-10", "lang": "en", "set": "test", "text": "Thank you all, see you next week at the same time."}
+{"id": "en-033", "lang": "en", "set": "train", "text": "Nobody told me the meeting was cancelled."}
+{"id": "en-034", "lang": "en", "set": "train", "text": "Turn left at the temple, and the shop is on your right."}
+{"id": "en-035", "lang": "en", "set": "train", "text": "We should measure it first, then decide."}
+{"id": "mx-017", "lang": "mixed", "set": "train", "text": "Code review सकिएपछि मात्र merge गर्नु है।"}
+{"id": "mx-018", "lang": "mixed", "set": "train", "text": "Customer support मा आज धेरै call आए।"}
+{"id": "mx-019", "lang": "mixed", "set": "train", "text": "Training session online हुन्छ कि office मै?"}
+{"id": "test-mx-05", "lang": "mixed", "set": "test", "text": "Ram ले backup लिने काम भोलिसम्म गर्ने भन्नुभयो।"}
+{"id": "mx-020", "lang": "mixed", "set": "train", "text": "Action item: Ram ले Monday सम्म documentation update गर्ने।"}
+{"id": "ne-051", "lang": "ne", "set": "train", "text": "बिजुली गएकाले आज अफिसको काम घरबाटै गर्नुपर्यो।"}
+{"id": "ne-052", "lang": "ne", "set": "train", "text": "यो कुरा अहिले कसैलाई नभन्नू, अझै पक्का भएको छैन।"}
+{"id": "ne-053", "lang": "ne", "set": "train", "text": "जाडोमा हामी आगो ताप्दै भुटेको मकै खान्थ्यौँ।"}
+{"id": "ne-054", "lang": "ne", "set": "train", "text": "नयाँ नीति लागू भएपछि कागजी काम धेरै घट्यो।"}
+{"id": "ne-055", "lang": "ne", "set": "train", "text": "उसको बोली सुन्दा ऊ पूर्वतिरको मान्छे जस्तो लाग्छ।"}
+{"id": "ne-056", "lang": "ne", "set": "train", "text": "यहाँबाट विमानस्थल पुग्न कम्तीमा पैँतालीस मिनेट लाग्छ।"}
+{"id": "ne-057", "lang": "ne", "set": "train", "text": "हामीले यो समस्या पहिले नै देखेका थियौँ, तर ध्यान दिएनौँ।"}
+{"id": "ne-058", "lang": "ne", "set": "train", "text": "छोरीले विद्यालयमा पहिलो पुरस्कार जितिन्।"}
+{"id": "ne-059", "lang": "ne", "set": "train", "text": "मौसम सफा भयो भने हामी नगरकोटबाट सूर्योदय हेर्न जान्छौँ।"}
+{"id": "ne-060", "lang": "ne", "set": "train", "text": "धन्यवाद, तपाईंको सहयोगले काम धेरै सजिलो भयो।"}
+{"id": "en-036", "lang": "en", "set": "train", "text": "The voice sounded clear, warm and very natural."}
+{"id": "en-037", "lang": "en", "set": "train", "text": "Is the update available for older phones as well?"}
+{"id": "en-038", "lang": "en", "set": "train", "text": "I'll probably finish the draft by Friday afternoon."}
+{"id": "en-039", "lang": "en", "set": "train", "text": "Everything is backed up, so there's nothing to worry about."}
+{"id": "en-040", "lang": "en", "set": "train", "text": "To wrap up, we agreed on the budget, the timeline and the owners."}
+{"id": "ne-para-1", "lang": "ne", "set": "train", "text": "पोहोर साल हामी परिवारसहित इलाम घुम्न गयौँ। त्यहाँका चिया बगानहरू हरियो कार्पेट जस्तै देखिन्थे। बिहान कुहिरो लागेको थियो, तर दिउँसो घाम लाग्यो। फर्कंदा हामीले ताजा चिया किनेर ल्यायौँ।"}
+{"id": "ne-para-2", "lang": "ne", "set": "train", "text": "आजको बैठकमा तीनवटा मुख्य निर्णय भए। पहिलो, नयाँ एप अर्को महिनाको पहिलो हप्ता सार्वजनिक हुनेछ। दोस्रो, सीताले परीक्षणको जिम्मा लिनुहुनेछ। तेस्रो, खर्चको विवरण शुक्रबारसम्म तयार हुनुपर्छ।"}
+{"id": "en-para-3", "lang": "en", "set": "train", "text": "Last weekend we drove to a small town by the lake. The road was narrow, but the view was worth every bend. We had lunch at a family-run place, and the owner told us about the old days. By evening, we were tired but very happy."}
+{"id": "en-para-4", "lang": "en", "set": "train", "text": "Here's where we are with the project. The backend is done, and the mobile app is about eighty percent finished. We still need to test payments on real devices. If all goes well, we'll be ready to launch on the twentieth."}
