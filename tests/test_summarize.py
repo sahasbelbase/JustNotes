@@ -43,3 +43,14 @@ def test_any_form_of_notes_becomes_the_one_shape_with_times():
     assert n["decisions"][0]["at_found"]  # "soon" is not a time
     assert n["action_items"][0] == {"who": "Sita", "what": "Test payments", "when": "Friday", "at": "2:10", "at_found": True}
     assert n["action_items"][1]["what"] == "Book a room" and n["action_items"][1]["who"] == ""
+
+
+def test_a_time_with_nothing_like_the_note_nearby_is_replaced():
+    turns = [{"speaker": "A", "start": 5, "text": "Hello everyone."},
+             {"speaker": "B", "start": 300, "text": "Ram updates the documentation by Monday."}]
+    n = s.normalize({"summary": "x", "key_points": [], "decisions": [],
+                     "action_items": [{"who": "Ram", "what": "Update the documentation", "when": "Monday", "at": "0:00"}]}, turns)
+    assert n["action_items"][0]["at"] == "5:00" and n["action_items"][0]["at_found"]
+    kept = s.normalize({"summary": "x", "key_points": [{"text": "Ram updates the documentation", "at": "5:10"}],
+                        "decisions": [], "action_items": []}, turns)
+    assert kept["key_points"][0] == {"text": "Ram updates the documentation", "at": "5:10"}

@@ -10,6 +10,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
 
+from ..live import turns
 from ..notes.summarize import to_markdown
 from . import icons
 from .widgets import (SPEAKER_COLORS, Card, button, clear, clock, eyebrow, label, lang_chip, seconds, speaker_name,
@@ -238,7 +239,7 @@ class NotePage(QWidget):
         if len(names) > 1:
             inner.addWidget(label("Tap a speaker to give them a name.", "helpText"))
         order = sorted(names)
-        for turn in note["transcript"] or []:
+        for turn in turns(note["transcript"] or []):
             color = SPEAKER_COLORS[order.index(turn["speaker"]) % len(SPEAKER_COLORS)] if turn["speaker"] in order else "#5F6368"
             head = QHBoxLayout()
             head.setSpacing(6)

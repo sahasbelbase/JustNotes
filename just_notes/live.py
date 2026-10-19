@@ -17,6 +17,7 @@ talking over each other land with whoever is louder.
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from dataclasses import dataclass
@@ -173,17 +174,18 @@ class LiveTranscriber:
         return out
 
 
-def turns(lines: List[Line], max_gap: float = 2.0) -> List[dict]:
-    """Consecutive lines from one speaker joined into turns, for the notes model and the transcript view."""
+def turns(lines: List, max_gap: float = 2.0) -> List[dict]:
+    """Consecutive lines (Line objects or their dicts) from one speaker joined into turns, for reading."""
     out: List[dict] = []
     for line in lines:
-        if out and out[-1]["speaker"] == line.speaker and line.start - out[-1]["end"] <= max_gap:
-            out[-1]["end"] = round(line.end, 2)
-            out[-1]["text"] += " " + line.text
-            if out[-1]["lang"] != line.lang:
+        d = line.as_dict() if isinstance(line, Line) else dict(line)
+        if out and out[-1]["speaker"] == d["speaker"] and d["start"] - out[-1]["end"] <= max_gap:
+            out[-1]["end"] = d["end"]
+            out[-1]["text"] += " " + d["text"]
+            if out[-1]["lang"] != d["lang"]:
                 out[-1]["lang"] = "mixed"
         else:
-            out.append(line.as_dict())
+            out.append(d)
     return out
 
 
@@ -203,9 +205,9 @@ def ask_speech_permission(wait_sec: float = 120.0) -> int:
     return result["status"]
 
 
-def english_engine(log=sys.stderr):
-    """Apple speech when this is the built app and it may listen, else Whisper small.en if its model is on
-    this Mac, else None."""
+def english_engine(log=sys.stderr, ask: bool = True):
+    """Apple speech when this is the built app and it may listen (asking once if `ask`), else Whisper
+    small.en if its model is on this Mac, else None."""
     try:
         import Speech
 
@@ -214,7 +216,9 @@ def english_engine(log=sys.stderr):
         # Without permission (run from Terminal, or the user said no) Apple answers nothing and each
         # stretch waits about 20 s for it, so check first. 0 = not asked yet, 3 = authorized.
         status = Speech.SFSpeechRecognizer.authorizationStatus()
-        if status == 0 and getattr(sys, "frozen", False):  # the built app may ask; Terminal can't
+        # Only the built app, opened by macOS (its parent is launchd), may ask. Started from Terminal,
+        # macOS treats Terminal as the one asking and kills the app for lacking a usage description.
+        if status == 0 and ask and getattr(sys, "frozen", False) and os.getppid() == 1:
             status = ask_speech_permission()
         if status == 3:
             apple = MacNativeSTTEngine()

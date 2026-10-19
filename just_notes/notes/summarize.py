@@ -231,6 +231,20 @@ def locate(text: str, turns: List[dict]) -> str:
     return clock(best["start"])
 
 
+def said_near(text: str, at: str, turns: List[dict], window: float = 45.0) -> bool:
+    """A line within `window` seconds of `at` shares a meaningful word with the note. Models write
+    "0:00" or a nearby-looking time for everything; a time with nothing like the note around it is
+    replaced by the time of the line the note echoes."""
+    words = {w for w in (x.lower() for x in _WORD.findall(text)) if w not in _COMMON and len(w) > 2}
+    m, sec = at.split(":")
+    t = int(m) * 60 + int(sec)
+    for turn in turns:
+        if abs(turn["start"] - t) <= window or turn["start"] <= t <= turn.get("end", turn["start"]):
+            if words & {x.lower() for x in _WORD.findall(turn["text"])}:
+                return True
+    return False
+
+
 def normalize(data: dict, turns: List[dict]) -> dict:
     """Notes in the one shape the app uses, whatever form the model chose: a plain string becomes an
     item, and an item without a usable time gets the time of the line it echoes ("at_found")."""
@@ -245,7 +259,7 @@ def normalize(data: dict, turns: List[dict]) -> dict:
         out = {k: str(x.get(k) or "").strip() for k in keys}
         if not out[keys[0]]:
             return None
-        if valid_at(x.get("at")):
+        if valid_at(x.get("at")) and said_near(" ".join(out.values()), x["at"].strip(), turns):
             out["at"] = x["at"].strip()
         else:
             out["at"] = locate(" ".join(out.values()), turns)

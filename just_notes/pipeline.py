@@ -1,5 +1,10 @@
 """What happens after Stop: keep the recording, save the transcript, write the notes. All on this Mac.
 
+Nepali and mixed speech is translated to English first, by Just Talk's own model (v6.2, trained to
+translate Nepali and Nepali-English dictation), a few sentences at a time. Read directly, a 4B notes
+model turned "रामले मन्डेसम्म डकुमेन्टेसन अपडेट गर्ने" (Ram updates the docs by Monday) into "until
+the mandate ends" and invented a decision. The transcript the user sees keeps what was said.
+
 A note is saved as soon as recording stops (status "writing"), so nothing is lost if the notes model
 fails or the app quits; the notes are added when they are ready ("ready") or the failure is kept
 ("failed") so the user can try again.
@@ -16,7 +21,11 @@ from typing import Callable, List, Optional
 
 import numpy as np
 
-from .live import SAMPLE_RATE, Line, turns
+from .ai.local_model import MODEL_FILE as TRANSLATOR_FILE
+from .ai.local_model import LocalModel
+from .live import SAMPLE_RATE, Line
+from .stt.mixed import MIXED_TRANSLATE_MAX_WORDS
+from .text.scoring import has_devanagari
 from .notes.summarize import NotesError, NotesModel, summarize
 from .paths import app_data_dir, model_home
 from .settings import NOTES_MODEL_PREFERENCE, Settings
@@ -56,6 +65,7 @@ class NotesWriter:
 
     def __init__(self):
         self._model: Optional[NotesModel] = None
+        self._translator: Optional[LocalModel] = None
         self._lock = threading.Lock()
         self._last_used = 0.0
 
@@ -66,20 +76,59 @@ class NotesWriter:
                 self._model = None
                 self._model = NotesModel(path)
             self._last_used = time.time()
-            notes = summarize(self._model, transcript)
+            notes = summarize(self._model, self.english(transcript))
             self._last_used = time.time()
             return notes.data, path.name
 
+    def english(self, transcript: List[dict]) -> List[dict]:
+        """The turns in English for the notes model. A run the translator can't do keeps the words as said."""
+        if not any(has_devanagari(t["text"]) for t in transcript):
+            return transcript
+        if self._translator is None:
+            self._translator = LocalModel(model_home(f"local-ai/{TRANSLATOR_FILE}"))
+        out = []
+        for t in transcript:
+            if not has_devanagari(t["text"]):
+                out.append(t)
+                continue
+            parts = []
+            for run in sentence_runs(t["text"]):
+                text, ok, _ = self._translator.run("translate", run)
+                parts.append(text if ok and text else run)
+            out.append({**t, "text": " ".join(parts), "lang": "en"})
+        return out
+
     def unload_if_idle(self) -> None:
         with self._lock:
-            if self._model is not None and time.time() - self._last_used > self.IDLE_SEC:
+            if time.time() - self._last_used > self.IDLE_SEC:
                 self._model = None
+                self._translator = None
+
+
+def sentence_runs(text: str, max_words: int = MIXED_TRANSLATE_MAX_WORDS) -> List[str]:
+    """Whole sentences, joined up to max_words: the translator drops sentences from long input."""
+    import re
+
+    sentences = [x for x in re.split(r"(?<=[।?!.])\s+", text.strip()) if x]
+    runs: List[str] = []
+    for sentence in sentences:
+        words = sentence.split()
+        while len(words) > max_words:  # one very long sentence: cut it
+            runs.append(" ".join(words[:max_words]))
+            words = words[max_words:]
+        if runs and len(runs[-1].split()) + len(words) <= max_words:
+            runs[-1] += " " + " ".join(words)
+        elif words:
+            runs.append(" ".join(words))
+    return runs
 
 
 def finish_recording(store: Store, note_id: int, audio: np.ndarray, lines: List[Line], settings: Settings,
                      writer: NotesWriter, progress: Callable[[str], None] = lambda _: None) -> None:
-    """Saves the transcript (and audio, if kept), then writes the notes. Runs on a worker thread."""
-    transcript = turns(lines)
+    """Saves the transcript (and audio, if kept), then writes the notes. Runs on a worker thread.
+    The transcript is kept stretch by stretch (cut at pauses): each is translated on its own, because
+    joined together the translator blends unrelated sentences. Screens join a speaker's stretches."""
+    transcript = [line.as_dict() for line in lines]
     languages = set()
     for t in transcript:
         languages |= {"en", "ne"} if t["lang"] == "mixed" else {t["lang"]}

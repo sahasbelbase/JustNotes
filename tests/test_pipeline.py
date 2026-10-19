@@ -41,6 +41,7 @@ def test_transcript_audio_and_notes_are_saved(tmp_path, monkeypatch):
     assert note["status"] == "ready" and note["notes"] == NOTES and note["notes_model"] == "m.gguf"
     assert note["languages"] == ["en", "ne"] and note["speakers"] == {"S1": "", "S2": ""} and note["duration"] == 5.0
     assert note["audio"].endswith(f"{note_id}.wav") and writer.seen == note["transcript"]
+    assert [t["text"] for t in note["transcript"]] == ["Hello", "नमस्ते"]  # stretch by stretch, as heard
 
 
 def test_a_failed_model_keeps_the_transcript_and_says_so(tmp_path, monkeypatch):
@@ -61,3 +62,29 @@ def test_settings_survive_a_missing_or_old_file(tmp_path):
     s = Settings(cloud_ai=False, keep_audio="never")
     s.save(path)
     assert Settings.load(path) == s
+
+
+def test_nepali_is_translated_in_whole_sentences_of_at_most_40_words():
+    text = "पहिलो वाक्य यहाँ छ। दोस्रो वाक्य पनि छ? " + " ".join(["शब्द"] * 90) + "।"
+    runs = pipeline.sentence_runs(text)
+    assert runs[0] == "पहिलो वाक्य यहाँ छ। दोस्रो वाक्य पनि छ?"
+    assert all(len(r.split()) <= 40 for r in runs) and sum(len(r.split()) for r in runs) == len(text.split())
+
+
+def test_only_turns_with_nepali_go_to_the_translator():
+    class Translator:
+        def __init__(self):
+            self.seen = []
+
+        def run(self, task, text):
+            self.seen.append(text)
+            return ("Ram updates the docs by Monday.", True, "") if "रामले" in text else ("", False, "rejected")
+
+    writer = pipeline.NotesWriter()
+    writer._translator = Translator()
+    turns = [{"speaker": "S1", "start": 0, "text": "Let's start.", "lang": "en"},
+             {"speaker": "S2", "start": 5, "text": "रामले मन्डेसम्म डकुमेन्टेसन अपडेट गर्ने।", "lang": "ne"},
+             {"speaker": "S1", "start": 9, "text": "ढोका बन्द गर्न नबिर्सिनू।", "lang": "ne"}]
+    english = writer.english(turns)
+    assert [t["text"] for t in english] == ["Let's start.", "Ram updates the docs by Monday.", "ढोका बन्द गर्न नबिर्सिनू।"]
+    assert writer._translator.seen == ["रामले मन्डेसम्म डकुमेन्टेसन अपडेट गर्ने।", "ढोका बन्द गर्न नबिर्सिनू।"]

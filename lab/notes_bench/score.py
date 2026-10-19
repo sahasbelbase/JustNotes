@@ -192,7 +192,7 @@ def run_judge(judge_name: str) -> None:
     runs = sorted(p for p in out_dir().glob("*/*/*.json") if not p.name.startswith("_") and not p.name.endswith(".judge.json"))
     todo = []
     for path in runs:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = renormalized(json.loads(path.read_text(encoding="utf-8")))
         if "notes" not in record:
             continue
         meeting = json.loads((meetings_dir() / f"{record['meeting']}.json").read_text(encoding="utf-8"))
@@ -214,12 +214,27 @@ def run_judge(judge_name: str) -> None:
     job.finish()
 
 
+def renormalized(record: dict) -> dict:
+    """The notes read again from the model's own last answer with today's rules (summarize.normalize),
+    so runs made while the rules changed are judged the same way."""
+    from just_notes.notes.summarize import normalize, read_answer
+
+    if "notes" not in record or not record.get("raw"):
+        return record
+    last = record["raw"][-1].split("----- again, held to the shape -----")[-1]
+    data = read_answer(last)
+    if data is None:
+        return record
+    meeting = json.loads((meetings_dir() / f"{record['meeting']}.json").read_text(encoding="utf-8"))
+    return {**record, "notes": normalize(data, meeting["turns"])}
+
+
 def report() -> dict:
     results = {}
     for path in sorted(out_dir().glob("*/*/*.json")):
         if path.name.startswith("_") or path.name.endswith(".judge.json"):
             continue
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = renormalized(json.loads(path.read_text(encoding="utf-8")))
         meeting = json.loads((meetings_dir() / f"{record['meeting']}.json").read_text(encoding="utf-8"))
         row = {"meeting": record["meeting"], "minutes": round(meeting["duration_sec"] / 60, 1), **checks(record, meeting),
                "stats": record.get("stats"), "wall_sec": record.get("wall_sec")}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build "Just Notes.app" in dist/ (adapted from Just Talk's packaging/mac/build_app.sh). No DMG yet.
+# Build "Just Notes.app" and JustNotes-macOS.dmg in dist/ (adapted from Just Talk's packaging/mac/build_app.sh).
 set -e
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_DIR"
@@ -25,3 +25,14 @@ echo "--> Signing with: $SIGN_IDENTITY"
 codesign --force --deep --sign "$SIGN_IDENTITY" --entitlements packaging/mac/entitlements.plist \
     --identifier "com.justnotes.desktop" "$APP"
 echo "=== Built: $PROJECT_DIR/$APP ==="
+
+# A disk image with a drag-to-Applications link, as Just Talk ships
+DMG="dist/JustNotes-macOS.dmg"
+STAGING="dist/dmg_staging"
+rm -rf "$STAGING" "$DMG"
+mkdir -p "$STAGING"
+cp -R "$APP" "$STAGING/"
+ln -s /Applications "$STAGING/Applications"
+hdiutil create -volname "Just Notes" -srcfolder "$STAGING" -ov -format UDZO "$DMG" > /dev/null
+rm -rf "$STAGING"
+echo "=== Disk image: $PROJECT_DIR/$DMG ==="

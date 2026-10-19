@@ -268,6 +268,12 @@ class MacNativeSTTEngine(STTEngine):
 
             ns_locale = NSLocale.localeWithLocaleIdentifier_(target_locale)
             recognizer = Speech.SFSpeechRecognizer.alloc().initWithLocale_(ns_locale)
+            if recognizer is not None:
+                # Answers arrive on a queue of their own, not the main thread's (Just Notes change:
+                # with the main thread busy, such as in --selftest, every request waited out its timeout)
+                from Foundation import NSOperationQueue
+
+                recognizer.setQueue_(NSOperationQueue.alloc().init())
             if not recognizer or not recognizer.isAvailable():
                 if self.offline_mode:
                     print(f"[MacNativeSTT] Recognizer unavailable for {target_locale} in offline mode; aborting.", file=sys.stderr)
