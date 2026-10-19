@@ -32,7 +32,13 @@ CANDIDATES = {
     "Qwen3.5-9B": ("Qwen3.5-9B-Q4_K_M.gguf", "Qwen3.5-9B, Q4_K_M"),
 }
 APPROACHES = ("single", "chunked")
+# Left out on purpose, with the reason shown on the dashboard
+SKIP = {("v6.2-1.7B", "chunked"): "v6.2 gave no usable notes for 9 of 10 meetings in one call: it copies the transcript back "
+                                  "(its cleanup training), which shorter parts won't change"}
 N_CTX = 32768
+# 1: the prompt didn't show the JSON shape and a grammar held the answer to it (most lists came back empty).
+# 2: the shape is in the prompt, the model writes freely, and the answer is read leniently.
+PROMPT_VERSION = 2
 
 
 def out_dir() -> Path:
@@ -69,7 +75,8 @@ def worker(model: str, approach: str, ids: list) -> None:
     m = NotesModel(model_file(model), n_ctx=N_CTX)
     for mid in ids:
         meeting = json.loads((meetings_dir() / f"{mid}.json").read_text(encoding="utf-8"))
-        record = {"model": model, "approach": approach, "meeting": mid, "file": m.path.name, "n_ctx": N_CTX}
+        record = {"model": model, "approach": approach, "meeting": mid, "file": m.path.name, "n_ctx": N_CTX,
+                  "prompt_version": PROMPT_VERSION}
         t = time.time()
         try:
             notes = summarize(m, meeting["turns"], approach)
@@ -88,14 +95,16 @@ def worker(model: str, approach: str, ids: list) -> None:
 def run_all(ids: list) -> None:
     if not ids:
         ids = sorted(p.stem for p in meetings_dir().glob("*.json") if p.stem != "index")
-    plan = [(m, a) for a in APPROACHES for m in CANDIDATES if model_file(m).exists()]
+    plan = [(m, a) for a in APPROACHES for m in CANDIDATES if model_file(m).exists() and (m, a) not in SKIP]
     missing = [m for m in CANDIDATES if not model_file(m).exists()]
     total = len(plan) * len(ids)
     job = Job("notes-bench", "Meeting notes test", total=total, unit="runs")
     done, failed = 0, 0
     items = [{"name": f"{m} ({a})", "state": "waiting"} for m, a in plan]
+    skipped = "; ".join(f"{m} ({a}) left out: {why}" for (m, a), why in SKIP.items())
     if missing:
-        job.update(note=f"Not downloaded yet, left out: {', '.join(missing)}")
+        skipped += f". Not downloaded yet, left out: {', '.join(missing)}"
+    job.update(note=skipped)
     for i, (model, approach) in enumerate(plan):
         todo = [mid for mid in ids if not (out_dir() / model / approach / f"{mid}.json").exists()]
         done += len(ids) - len(todo)
@@ -116,11 +125,11 @@ def run_all(ids: list) -> None:
             ok += r["ok"]
             failed += not r["ok"]
             items[i]["state"] = f"running: {ok} of {len(todo)} usable so far"
-            job.update(done=done, items=items, note=f"{failed} runs gave no usable notes so far")
+            job.update(done=done, items=items, note=f"{failed} runs gave no usable notes so far. {skipped}")
         proc.wait()
         items[i]["state"] = f"done: {ok} of {len(todo)} usable" if proc.returncode == 0 else f"crashed (exit {proc.returncode})"
         job.update(force=True, done=done, items=items)
-    job.finish("done", note=f"{failed} runs gave no usable notes" + (f". Not downloaded: {', '.join(missing)}" if missing else ""))
+    job.finish("done", note=f"{failed} runs gave no usable notes. {skipped}")
 
 
 if __name__ == "__main__":

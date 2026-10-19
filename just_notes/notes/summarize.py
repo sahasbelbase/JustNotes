@@ -2,8 +2,8 @@
 
 The notes have a fixed shape (NOTES_SCHEMA): a short summary, key points, decisions and action
 items (who, what, when), each pointing at the transcript time where it was said, so the app can
-show the moment it came from. The output is held to that shape by a grammar, so every model is
-read the same way.
+show the moment it came from. Models write the JSON freely and it is read leniently (normalize),
+so every model is judged on what it says, not on its JSON habits.
 
 Two ways to read a long meeting:
 - "single": the whole transcript in one call;
@@ -13,29 +13,36 @@ Two ways to read a long meeting:
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+SHAPE = ('{"summary": "...", "key_points": [{"text": "...", "at": "mm:ss"}], "decisions": [{"text": "...", "at": "mm:ss"}], '
+         '"action_items": [{"who": "...", "what": "...", "when": "...", "at": "mm:ss"}]}')
+
 SYSTEM = (
     "You write meeting notes from a transcript. Each line is \"[mm:ss] Speaker: words\".\n"
+    f"Answer with JSON in exactly this shape:\n{SHAPE}\n"
     "Rules:\n"
     "- Use only what was said. Never add a name, date, number or fact that is not in the transcript.\n"
     "- Keep the meaning exactly. Keep every \"not\" and \"no\": if someone said they will not do something, the note says they will not.\n"
     "- summary: two to four plain sentences on what the meeting was about and where it ended.\n"
-    "- key_points: the main things discussed, one short sentence each.\n"
-    "- decisions: only what the group agreed or decided. Leave it empty if nothing was decided.\n"
-    "- action_items: tasks someone will do after the meeting. who: the name or speaker label as said, "
-    "or \"\" if nobody was named. when: the deadline as said, or \"\" if none was given.\n"
+    "- key_points: the main topics and facts, one short sentence each.\n"
+    "- decisions: every point the group agreed on or settled, one sentence each. Leave it empty only if nothing was decided.\n"
+    "- action_items: every task someone agreed to do after the meeting. who: the name or speaker label as said, "
+    "or \"\" if nobody was named. when: the deadline in the speaker's words, such as \"Friday\" or \"next meeting\", "
+    "or \"\" if none was given. Never a transcript time.\n"
     "- at: the [mm:ss] time of the line where it was said.\n"
     "- Write plain sentences in English. No dashes, no semicolons, no filler such as \"overall\" or \"in summary\"."
 )
 
 MERGE = (
     "These are notes from consecutive parts of one meeting, in order. Merge them into the notes for the "
-    "whole meeting, in the same shape. Remove repeats, keep each item's at time, and keep the meaning "
-    "exactly. Add nothing that is not in the parts. The summary covers the whole meeting."
+    f"whole meeting, in exactly this shape:\n{SHAPE}\n"
+    "Remove repeats, keep each item's at time, and keep the meaning exactly. Add nothing that is not in the parts. "
+    "The summary covers the whole meeting in two to four sentences."
 )
 
 _AT = {"type": "string", "pattern": "^[0-9]{1,3}:[0-5][0-9]$"}
@@ -152,34 +159,116 @@ class NotesModel:
     def tokens(self, text: str) -> int:
         return len(self.llm.tokenize(text.encode("utf-8"), add_bos=False))
 
-    def notes(self, system: str, user: str, max_tokens: int = 1500) -> tuple:
-        """(notes dict, CallStats, raw text). Raises ValueError if the prompt doesn't fit."""
+    def _complete(self, tokens: List[int], max_tokens: int, grammar=None) -> tuple:
         import llama_cpp
 
+        llama_cpp.llama_perf_context_reset(self.llm.ctx)
+        started = time.time()
+        result = self.llm.create_completion(tokens, max_tokens=max_tokens, temperature=0.0, repeat_penalty=1.05, grammar=grammar)
+        perf = llama_cpp.llama_perf_context(self.llm.ctx)
+        stats = CallStats(prompt_tokens=len(tokens), output_tokens=result["usage"]["completion_tokens"],
+                          prompt_sec=perf.t_p_eval_ms / 1000, output_sec=perf.t_eval_ms / 1000,
+                          total_sec=time.time() - started, calls=1)
+        return result["choices"][0]["text"], result["choices"][0]["finish_reason"], stats
+
+    def notes(self, system: str, user: str, max_tokens: int = 1500) -> tuple:
+        """(notes dict as the model wrote it, CallStats, raw text). Raises ValueError if the prompt doesn't fit.
+
+        The model first writes freely: held to the exact shape by a grammar, some models leave whole
+        lists empty rather than write an item in a form they didn't choose (Qwen3.5-4B writes key
+        points as plain strings). Only an answer that can't be read at all is asked for again under
+        the grammar."""
         tokens = self.prompt(system, user)
         if len(tokens) + max_tokens > self.n_ctx:
             raise ValueError(f"prompt of {len(tokens)} tokens doesn't fit in {self.n_ctx}")
-        llama_cpp.llama_perf_context_reset(self.llm.ctx)
-        started = time.time()
-        result = self.llm.create_completion(tokens, max_tokens=max_tokens, temperature=0.0, repeat_penalty=1.05,
-                                            grammar=self.grammar)
-        total = time.time() - started
-        perf = llama_cpp.llama_perf_context(self.llm.ctx)
-        raw = result["choices"][0]["text"]
-        stats = CallStats(prompt_tokens=len(tokens), output_tokens=result["usage"]["completion_tokens"],
-                          prompt_sec=perf.t_p_eval_ms / 1000, output_sec=perf.t_eval_ms / 1000, total_sec=total, calls=1)
-        if result["choices"][0]["finish_reason"] == "length":
-            raise NotesError(f"never finished ({max_tokens} tokens)", stats, raw)
-        try:
-            return json.loads(raw, strict=False), stats, raw  # the grammar lets a line break into a string
-        except ValueError as e:
-            raise NotesError(f"not readable: {e}", stats, raw) from None
+        raw, finish, stats = self._complete(tokens, max_tokens)
+        data = read_answer(raw) if finish != "length" else None
+        if data is None:
+            raw2, finish, more = self._complete(tokens, max_tokens, self.grammar)
+            stats.add(more)
+            raw = raw + "\n----- again, held to the shape -----\n" + raw2
+            if finish == "length":
+                raise NotesError(f"never finished ({max_tokens} tokens)", stats, raw)
+            data = read_answer(raw2)
+            if data is None:
+                raise NotesError("not readable", stats, raw)
+        return data, stats, raw
+
+
+def read_answer(raw: str) -> Optional[dict]:
+    """The JSON object in a model's answer, with or without a ```json fence around it."""
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start:end + 1], strict=False)  # a line break inside a string is fine
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+_WORD = re.compile(r"[\w\u0900-\u097F]+")
+_COMMON = set("the a an and or of to in on for with is are was were be will we they he she it that this at by as "
+              "so but if not no yes i you our their there what which who from have has had do does did can could "
+              "would should about into than then also just".split())
+
+
+def locate(text: str, turns: List[dict]) -> str:
+    """The [mm:ss] of the transcript line that shares the most words with a note (rare words count more)."""
+    words = {w for w in (x.lower() for x in _WORD.findall(text)) if w not in _COMMON}
+    if not words or not turns:
+        return clock(turns[0]["start"]) if turns else "0:00"
+    seen = {}
+    for t in turns:
+        for w in set(x.lower() for x in _WORD.findall(t["text"])):
+            seen[w] = seen.get(w, 0) + 1
+    best, best_score = turns[0], 0.0
+    for t in turns:
+        line = set(x.lower() for x in _WORD.findall(t["text"]))
+        score = sum(1 / seen[w] for w in words & line)
+        if score > best_score:
+            best, best_score = t, score
+    return clock(best["start"])
+
+
+def normalize(data: dict, turns: List[dict]) -> dict:
+    """Notes in the one shape the app uses, whatever form the model chose: a plain string becomes an
+    item, and an item without a usable time gets the time of the line it echoes ("at_found")."""
+    def valid_at(at) -> bool:
+        return isinstance(at, str) and re.fullmatch(r"[0-9]{1,3}:[0-5][0-9]", at.strip()) is not None
+
+    def item(x, keys):
+        if isinstance(x, str):
+            x = {keys[0]: x}
+        if not isinstance(x, dict):
+            return None
+        out = {k: str(x.get(k) or "").strip() for k in keys}
+        if not out[keys[0]]:
+            return None
+        if valid_at(x.get("at")):
+            out["at"] = x["at"].strip()
+        else:
+            out["at"] = locate(" ".join(out.values()), turns)
+            out["at_found"] = True
+        return out
+
+    summary = data.get("summary", "")
+    out = {"summary": " ".join(summary) if isinstance(summary, list) else str(summary or "").strip()}
+    for key in ("key_points", "decisions"):
+        out[key] = [i for i in (item(x, ["text"]) for x in data.get(key) or []) if i]
+    actions = []
+    for x in data.get("action_items") or []:
+        a = item(x, ["what", "who", "when"])
+        if a:
+            actions.append({"who": a["who"], "what": a["what"], "when": a["when"], "at": a["at"], **({"at_found": True} if a.get("at_found") else {})})
+    out["action_items"] = actions
+    return out
 
 
 def summarize(model: NotesModel, turns: List[dict], approach: str = "single", chunk_minutes: float = 10.0) -> Notes:
     if approach == "single":
         data, stats, raw = model.notes(SYSTEM, format_transcript(turns))
-        return Notes(data, stats, [raw])
+        return Notes(normalize(data, turns), stats, [raw])
     if approach != "chunked":
         raise ValueError(approach)
     total, raws, parts = CallStats(), [], []
@@ -187,11 +276,12 @@ def summarize(model: NotesModel, turns: List[dict], approach: str = "single", ch
         data, stats, raw = model.notes(SYSTEM, format_transcript(part), max_tokens=900)
         total.add(stats)
         raws.append(raw)
-        parts.append({"from": clock(part[0]["start"]), "to": clock(part[-1].get("end", part[-1]["start"])), "notes": data})
+        parts.append({"from": clock(part[0]["start"]), "to": clock(part[-1].get("end", part[-1]["start"])),
+                      "notes": normalize(data, part)})
     data, stats, raw = model.notes(MERGE, json.dumps(parts, ensure_ascii=False))
     total.add(stats)
     raws.append(raw)
-    return Notes(data, total, raws)
+    return Notes(normalize(data, turns), total, raws)
 
 
 def to_markdown(data: dict, title: Optional[str] = None) -> str:

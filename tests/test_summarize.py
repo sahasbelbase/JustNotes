@@ -22,3 +22,24 @@ def test_markdown_export_names_unassigned_tasks_and_keeps_times():
     assert md.startswith("# Launch\n\n## Summary\n\nWe picked a date.\n")
     assert "- Backend is done. (0:06)" in md and "## Decisions" not in md
     assert "- C: Test payments, by Friday (0:21)" in md and "- Not assigned: Book a room (0:30)" in md
+
+
+def test_answers_are_read_with_or_without_a_code_fence():
+    assert s.read_answer('```json\n{"summary": "Hi", "key_points": []}\n```') == {"summary": "Hi", "key_points": []}
+    assert s.read_answer("no json here") is None and s.read_answer('{"summary": "cut off') is None
+
+
+def test_any_form_of_notes_becomes_the_one_shape_with_times():
+    turns = [{"speaker": "A", "start": 5, "text": "We need a new launch date."},
+             {"speaker": "B", "start": 70, "text": "Payments are not tested on real devices."},
+             {"speaker": "A", "start": 130, "text": "Sita will test payments by Friday."}]
+    data = {"summary": "Launch talk.",
+            "key_points": ["Payments are not tested on real devices yet.", {"text": "New launch date", "at": "0:05"}, ""],
+            "decisions": [{"text": "Launch on the 20th", "at": "soon"}],
+            "action_items": [{"who": "Sita", "what": "Test payments", "when": "Friday"}, "Book a room"]}
+    n = s.normalize(data, turns)
+    assert n["key_points"] == [{"text": "Payments are not tested on real devices yet.", "at": "1:10", "at_found": True},
+                               {"text": "New launch date", "at": "0:05"}]
+    assert n["decisions"][0]["at_found"]  # "soon" is not a time
+    assert n["action_items"][0] == {"who": "Sita", "what": "Test payments", "when": "Friday", "at": "2:10", "at_found": True}
+    assert n["action_items"][1]["what"] == "Book a room" and n["action_items"][1]["who"] == ""

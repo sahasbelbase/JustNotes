@@ -8,7 +8,7 @@ Counting checks, per run:
 - usable: the model gave notes in the required shape
 - dashes, semicolons, filler phrases ("overall", "in summary", ...): the notes' style rules
 - summary sentences (asked for two to four)
-- times past the end of the meeting
+- times past the end of the meeting, and items whose time the model didn't give (found by matching)
 - numbers in the notes that never come up in the transcript (said as digits or as words)
 
 The judge (a local model, Qwen3.5-9B by default) answers two narrow questions, each item on its own:
@@ -112,6 +112,8 @@ def checks(record: dict, meeting: dict) -> dict:
         "dashes": len(DASHES.findall(joined)), "semicolons": joined.count(";"),
         "filler": [m.group(0) for m in FILLER.finditer(joined)],
         "times_past_end": sum(1 for t in times if seconds(t) > meeting["duration_sec"] + 30),
+        "times_found_by_matching": sum(1 for k in ("key_points", "decisions", "action_items") for n in notes.get(k, []) if n.get("at_found")),
+        "items": len(times),
         "invented_numbers": invented,
     }
 
