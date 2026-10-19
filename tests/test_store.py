@@ -1,0 +1,63 @@
+"""The note library: saving, search in Nepali, English and mixed text, and action items."""
+
+import pytest
+
+from just_notes.store import Store
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path / "notes.sqlite")
+    yield s
+    s.close()
+
+
+NOTES = {"summary": "Launch moves to the 20th if payments pass.",
+         "key_points": [{"text": "The backend is done.", "at": "0:06"}],
+         "decisions": [{"text": "Launch on the 20th if payments pass.", "at": "0:21"}],
+         "action_items": [{"who": "Sita", "what": "Test payments on real devices", "when": "Friday", "at": "0:21"},
+                          {"who": "", "what": "Book a room", "when": "", "at": "0:30"}]}
+
+
+def test_a_note_round_trips_with_its_transcript_and_notes(store):
+    turns = [{"speaker": "S1", "start": 0.0, "end": 3.0, "text": "Payments अझै real device मा test भएको छैन।", "lang": "mixed"}]
+    note_id = store.add("Weekly sync", transcript=turns, notes=NOTES, languages=["en", "ne"], duration=34.5)
+    note = store.get(note_id)
+    assert note["transcript"] == turns and note["notes"] == NOTES and note["languages"] == ["en", "ne"]
+    assert note["status"] == "ready" and note["done_tasks"] == []
+    with pytest.raises(ValueError):
+        store.update(note_id, colour="red")
+
+
+def test_search_finds_nepali_english_and_mixed_words(store):
+    a = store.add("बजेट बैठक", transcript=[{"speaker": "S1", "start": 0, "text": "अर्को सोमबार नयाँ बजेट आउँछ।"}])
+    b = store.add("Weekly sync", transcript=[{"speaker": "S1", "start": 0, "text": "Payments अझै real device मा test भएको छैन।"}],
+                  notes=NOTES)
+    assert [r["id"] for r in store.search("बजेट")] == [a]
+    assert [r["id"] for r in store.search("सोमबार")] == [a]  # inside the transcript
+    assert [r["id"] for r in store.search("payments")] == [b]  # any case
+    assert [r["id"] for r in store.search("device भएको")] == [b]  # both words, either script
+    assert store.search("payments सोमबार") == []
+    c = store.add("Tools", transcript=[{"speaker": "S1", "start": 0, "text": "She said we should try an AI tool. यो ठीक छ।"}])
+    assert [r["id"] for r in store.search("AI")] == [c]  # too short for the index: a whole word, not "said"
+    assert [r["id"] for r in store.search("छ")] == [c]  # not inside "आउँछ" or "छैन"
+    assert "[" in store.search("Sita")[0]["snippet"]  # the match is marked in the snippet
+
+
+def test_search_follows_edits_and_deletes(store):
+    note_id = store.add("Draft", transcript=[{"speaker": "S1", "start": 0, "text": "old words"}])
+    store.update(note_id, transcript=[{"speaker": "S1", "start": 0, "text": "fresh words"}])
+    assert store.search("old") == [] and store.search("fresh")[0]["id"] == note_id
+    store.delete(note_id)
+    assert store.search("fresh") == [] and store.get(note_id) is None
+
+
+def test_open_action_items_come_from_every_note_until_ticked(store):
+    first = store.add("Older", created=100, notes=NOTES)
+    store.add("Newer", created=200, notes={**NOTES, "action_items": [{"who": "Ram", "what": "Update docs", "when": "", "at": "1:00"}]})
+    assert [t["what"] for t in store.open_tasks()] == ["Test payments on real devices", "Book a room", "Update docs"]
+    store.set_task_done(first, 0, True)
+    assert [t["what"] for t in store.open_tasks()] == ["Book a room", "Update docs"]
+    assert store.get(first)["done_tasks"] == [0]
+    store.update(first, notes=NOTES)  # notes written again: ticks start over
+    assert len(store.open_tasks()) == 3
