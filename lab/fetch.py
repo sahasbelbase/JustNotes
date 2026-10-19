@@ -8,13 +8,15 @@ A file that is already there with the right checksum is not downloaded again.
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
+import time
 from pathlib import Path
 
 import httpx
 from huggingface_hub import HfApi
 
-from lab.jobs import Job
+from lab.jobs import Job, jobs_dir
 
 
 def sha256(path: Path) -> str:
@@ -23,6 +25,26 @@ def sha256(path: Path) -> str:
         for block in iter(lambda: f.read(1 << 22), b""):
             h.update(block)
     return h.hexdigest()
+
+
+RETRIES = 8
+
+
+def download(url: str, part: Path, progress) -> None:
+    """Into `part`, continuing after what is already there."""
+    have = part.stat().st_size if part.exists() else 0
+    with httpx.stream("GET", url, headers={"Range": f"bytes={have}-"} if have else {}, follow_redirects=True,
+                      timeout=httpx.Timeout(60, read=120)) as r:
+        if r.status_code == 416:  # nothing left to fetch
+            return
+        r.raise_for_status()
+        if have and r.status_code != 206:
+            have = 0  # the server ignored the range: start over
+        with open(part, "ab" if have else "wb") as out:
+            for chunk in r.iter_bytes(1 << 20):
+                out.write(chunk)
+                have += len(chunk)
+                progress(have)
 
 
 def main(name: str, specs: list) -> int:
@@ -45,18 +67,18 @@ def main(name: str, specs: list) -> int:
             items[i]["state"] = "already here"
         else:
             items[i]["state"] = "downloading"
-            have = part.stat().st_size if part.exists() else 0
             url = f"https://huggingface.co/{f['repo']}/resolve/main/{f['file']}"
-            with httpx.stream("GET", url, headers={"Range": f"bytes={have}-"} if have else {}, follow_redirects=True,
-                              timeout=httpx.Timeout(60, read=120)) as r:
-                r.raise_for_status()
-                if have and r.status_code != 206:
-                    have = 0  # the server ignored the range: start over
-                with open(part, "ab" if have else "wb") as out:
-                    for chunk in r.iter_bytes(1 << 20):
-                        out.write(chunk)
-                        have += len(chunk)
-                        job.update(done=done_before + have, items=items)
+            for attempt in range(1, RETRIES + 1):
+                try:
+                    download(url, part, lambda have: job.update(done=done_before + have, items=items))
+                    break
+                except httpx.HTTPError as e:  # dropped connections happen on big files: carry on from where it stopped
+                    if attempt == RETRIES:
+                        raise
+                    items[i]["state"] = f"connection lost ({type(e).__name__}), resuming (try {attempt + 1} of {RETRIES})"
+                    job.update(force=True, items=items)
+                    time.sleep(5 * attempt)
+                    items[i]["state"] = "downloading"
             items[i]["state"] = "checking"
             job.update(force=True, items=items)
             if f["sha"] and sha256(part) != f["sha"]:
@@ -73,4 +95,12 @@ def main(name: str, specs: list) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2:]))
+    try:
+        sys.exit(main(sys.argv[1], sys.argv[2:]))
+    except Exception as e:
+        path = jobs_dir() / f"{sys.argv[1]}.json"
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.update(state="failed", note=f"{type(e).__name__}: {e}", updated=int(time.time()))
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        raise

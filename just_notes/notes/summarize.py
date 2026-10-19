@@ -119,14 +119,16 @@ class Notes:
 class NotesModel:
     """A GGUF model prompted through its own chat template, with thinking turned off."""
 
-    def __init__(self, path: Path, n_ctx: int = 16384, gpu: bool = True):
+    def __init__(self, path: Path, n_ctx: int = 32768, gpu: bool = True):
+        import llama_cpp
         from jinja2.sandbox import ImmutableSandboxedEnvironment
         from llama_cpp import Llama, LlamaGrammar
 
         started = time.time()
         self.path = Path(path)
+        # The attention cache in 8 bits: half the memory, so an hour of meeting fits in one call
         self.llm = Llama(model_path=str(path), n_ctx=n_ctx, n_gpu_layers=-1 if gpu else 0, n_batch=512,
-                         flash_attn=True, verbose=False)
+                         flash_attn=True, type_k=llama_cpp.GGML_TYPE_Q8_0, type_v=llama_cpp.GGML_TYPE_Q8_0, verbose=False)
         self.load_sec = time.time() - started
         self.n_ctx = n_ctx
         template = self.llm.metadata.get("tokenizer.chat_template")

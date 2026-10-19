@@ -32,7 +32,7 @@ CANDIDATES = {
     "Qwen3.5-9B": ("Qwen3.5-9B-Q4_K_M.gguf", "Qwen3.5-9B, Q4_K_M"),
 }
 APPROACHES = ("single", "chunked")
-N_CTX = 16384
+N_CTX = 32768
 
 
 def out_dir() -> Path:
