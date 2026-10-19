@@ -99,8 +99,8 @@ def score(folders: list) -> dict:
     for name, clips in [("real", folder / "wavs")] + [(Path(f).name, Path(f)) for f in folders]:
         rows = []
         for sid, m in tests.items():
-            path = clips / f"{sid}.wav"
-            if not path.exists():
+            path = next(clips.rglob(f"{sid}.wav"), None)  # a model's clips may sit in one folder per language
+            if path is None:
                 rows.append({"id": sid, "lang": m["lang"], "missing": True})
                 continue
             a, sr = load_wav(path)
