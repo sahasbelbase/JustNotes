@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from . import icons
-from .widgets import (Card, Clickable, Segmented, button, clear, clock, day_group, eyebrow, label, lang_chip, when,
+from .widgets import (deadline, Card, Clickable, Segmented, button, clear, clock, day_group, eyebrow, label, lang_chip, when,
                       with_names)
 
 STATUS_TEXT = {"recording": "Recording", "transcribing": "Writing the transcript", "writing": "Writing notes",
@@ -189,6 +189,6 @@ class LibraryPage(QWidget):
             text = QVBoxLayout()
             text.setSpacing(0)
             text.addWidget(label(f"<b>{who}</b> {with_names(t['what'], names)}", wrap=True))
-            text.addWidget(label(" · ".join(x for x in (t.get("when") or "No date given", t["note_title"]) if x), "helpText", wrap=True))
+            text.addWidget(label(" · ".join(x for x in (deadline(t.get("when")), t["note_title"]) if x), "helpText", wrap=True))
             row.addLayout(text, 1)
             self.tasks_card.box.addLayout(row)

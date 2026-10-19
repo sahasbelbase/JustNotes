@@ -26,7 +26,8 @@ from .ai.local_model import LocalModel
 from .live import SAMPLE_RATE, Line
 from .stt.mixed import MIXED_TRANSLATE_MAX_WORDS
 from .text.scoring import has_devanagari
-from .notes.summarize import NotesError, NotesModel, summarize
+from .notes.numbers import numbers_and_dates
+from .notes.summarize import NotesError, NotesModel, extras, summarize
 from .paths import app_data_dir, model_home
 from .settings import NOTES_MODEL_PREFERENCE, Settings
 from .store import Store
@@ -76,9 +77,20 @@ class NotesWriter:
                 self._model = None
                 self._model = NotesModel(path)
             self._last_used = time.time()
-            notes = summarize(self._model, self.english(transcript))
+            english = self.english(transcript)
+            try:
+                data = summarize(self._model, english).data
+            except ValueError as e:  # longer than one call can read: read it in parts
+                if "doesn't fit" not in str(e):
+                    raise
+                data = summarize(self._model, english, "chunked").data
+            try:
+                data.update(extras(self._model, english)[0])
+            except (NotesError, ValueError) as e:  # the core notes are still worth keeping
+                print(f"[Notes] main point and topics: {e}", file=sys.stderr)
+            data["numbers"] = numbers_and_dates(transcript)  # from what was said, not from a model
             self._last_used = time.time()
-            return notes.data, path.name
+            return data, path.name
 
     def english(self, transcript: List[dict]) -> List[dict]:
         """The turns in English for the notes model. A run the translator can't do keeps the words as said."""

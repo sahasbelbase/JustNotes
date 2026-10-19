@@ -45,6 +45,26 @@ MERGE = (
     "The summary covers the whole meeting in two to four sentences."
 )
 
+# A second, shorter pass for the rest of the notes page. Kept apart from SYSTEM so the measured
+# notes (lab/notes_bench) stay what they were, and small models aren't asked for everything at once.
+EXTRAS_SHAPE = ('{"main_point": "...", "topics": [{"title": "...", "at": "mm:ss"}], "open_questions": [{"text": "...", "at": "mm:ss"}], '
+                '"next_steps": [{"text": "...", "at": "mm:ss"}]}')
+
+EXTRAS = (
+    "You read a meeting transcript. Each line is \"[mm:ss] Speaker: words\".\n"
+    f"Answer with JSON in exactly this shape:\n{EXTRAS_SHAPE}\n"
+    "Rules:\n"
+    "- main_point: one sentence on what the meeting was for and what it settled.\n"
+    "- topics: the parts of the meeting in order, like chapters. Each has a short title of two to six words and the "
+    "[mm:ss] where that part starts.\n"
+    "- open_questions: questions people raised and problems they mentioned that were not settled by the end. "
+    "Leave it empty if there were none.\n"
+    "- next_steps: what happens after this meeting, and when people meet again, only if someone said so. "
+    "Leave it empty if nobody did.\n"
+    "- Use only what was said. Keep the meaning exactly and keep every \"not\".\n"
+    "- Write plain sentences in English. No dashes, no semicolons, no filler."
+)
+
 _AT = {"type": "string", "pattern": "^[0-9]{1,3}:[0-5][0-9]$"}
 _ITEM = {"type": "object", "properties": {"text": {"type": "string"}, "at": _AT}, "required": ["text", "at"]}
 NOTES_SCHEMA = {
@@ -279,6 +299,48 @@ def normalize(data: dict, turns: List[dict]) -> dict:
     return out
 
 
+def normalize_extras(data: dict, turns: List[dict]) -> dict:
+    """The second pass in the app's shape, read as leniently as normalize() reads the first."""
+    def items(key, field):
+        out = []
+        for x in data.get(key) or []:
+            x = {field: x} if isinstance(x, str) else x
+            if not isinstance(x, dict) or not str(x.get(field) or "").strip():
+                continue
+            text = str(x[field]).strip()
+            at = x.get("at")
+            if isinstance(at, str) and re.fullmatch(r"[0-9]{1,3}:[0-5][0-9]", at.strip()) and (key == "topics" or said_near(text, at.strip(), turns)):
+                out.append({field: text, "at": at.strip()})  # a topic title rarely repeats words: its time is trusted
+            else:
+                out.append({field: text, "at": locate(text, turns), "at_found": True})
+        return out
+
+    main = data.get("main_point", "")
+    return {"main_point": " ".join(main) if isinstance(main, list) else str(main or "").strip(),
+            "topics": items("topics", "title"), "open_questions": items("open_questions", "text"),
+            "next_steps": items("next_steps", "text")}
+
+
+def extras(model: NotesModel, turns: List[dict], chunk_minutes: float = 20.0) -> tuple:
+    """(main point, topics, open questions, next steps; CallStats). A meeting too long for one call is read
+    in parts and the parts' answers are joined (the main point comes from the first part's and the merge)."""
+    try:
+        data, stats, _ = model.notes(EXTRAS, format_transcript(turns), max_tokens=900)
+        return normalize_extras(data, turns), stats
+    except ValueError as e:
+        if "doesn't fit" not in str(e):
+            raise
+    total, joined = CallStats(), {"main_point": "", "topics": [], "open_questions": [], "next_steps": []}
+    for part in chunks(turns, chunk_minutes):
+        data, stats, _ = model.notes(EXTRAS, format_transcript(part), max_tokens=700)
+        total.add(stats)
+        got = normalize_extras(data, part)
+        joined["main_point"] = joined["main_point"] or got["main_point"]
+        for key in ("topics", "open_questions", "next_steps"):
+            joined[key] += got[key]
+    return joined, total
+
+
 def summarize(model: NotesModel, turns: List[dict], approach: str = "single", chunk_minutes: float = 10.0) -> Notes:
     if approach == "single":
         data, stats, raw = model.notes(SYSTEM, format_transcript(turns))
@@ -299,12 +361,15 @@ def summarize(model: NotesModel, turns: List[dict], approach: str = "single", ch
 
 
 def to_markdown(data: dict, title: Optional[str] = None) -> str:
-    """Notes as Markdown for copying or export."""
+    """Notes as Markdown for copying or export, in the order the notes page shows them."""
     out = [f"# {title}", ""] if title else []
+    if data.get("main_point", "").strip():
+        out += ["## Main point", "", data["main_point"].strip(), ""]
     out += ["## Summary", "", data.get("summary", "").strip(), ""]
-    for key, heading in (("key_points", "Key points"), ("decisions", "Decisions")):
-        if data.get(key):
-            out += [f"## {heading}", ""] + [f"- {i['text'].strip()} ({i['at']})" for i in data[key]] + [""]
+    if data.get("topics"):
+        out += ["## Topics", ""] + [f"- {t['at']} {t['title'].strip()}" for t in data["topics"]] + [""]
+    if data.get("decisions"):
+        out += ["## Decisions", ""] + [f"- {i['text'].strip()} ({i['at']})" for i in data["decisions"]] + [""]
     if data.get("action_items"):
         out += ["## Action items", ""]
         for a in data["action_items"]:
@@ -312,4 +377,10 @@ def to_markdown(data: dict, title: Optional[str] = None) -> str:
             when = f", by {a['when'].strip()}" if a.get("when", "").strip() else ""
             out.append(f"- {who}: {a['what'].strip()}{when} ({a['at']})")
         out.append("")
+    for key, heading in (("open_questions", "Open questions"), ("next_steps", "Next steps"), ("key_points", "Key points")):
+        if data.get(key):
+            out += [f"## {heading}", ""] + [f"- {i['text'].strip()} ({i['at']})" for i in data[key]] + [""]
+    if data.get("numbers"):
+        out += ["## Numbers and dates said", ""]
+        out += [f"- {n['value']}: \"{n['text'].strip()}\" ({n['speaker']}, {n['at']})" for n in data["numbers"]] + [""]
     return "\n".join(out).rstrip() + "\n"

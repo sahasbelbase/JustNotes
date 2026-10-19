@@ -20,7 +20,7 @@ from .note_view import NotePage
 from .recording import RecordingPage
 from .settings_view import VERSION, SettingsPage
 from .theme import ThemeManager
-from .widgets import Card, button, clear, dot, label, logo_pixmap, with_names
+from .widgets import deadline, Card, button, clear, dot, label, logo_pixmap, with_names
 
 
 class Engines:
@@ -137,7 +137,7 @@ class TasksPage(QWidget):
                 text = QVBoxLayout()
                 text.setSpacing(0)
                 text.addWidget(label(f"<b>{who}</b> {with_names(t['what'], names)}", wrap=True))
-                text.addWidget(label(f"By {t['when']}" if t.get("when") else "No date given", "helpText"))
+                text.addWidget(label(deadline(t.get("when")), "helpText"))
                 row.addLayout(text, 1)
                 card.box.addLayout(row)
             self.box.addWidget(card)

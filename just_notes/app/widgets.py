@@ -197,6 +197,17 @@ def speaker_name(label_: str, names: dict, you: Optional[str] = None) -> str:
     return f"Speaker {m[1]}" if m else (label_ or "")
 
 
+def deadline(when: Optional[str]) -> str:
+    """"By Friday" for a date; a deadline already said as a phrase ("immediately", "next meeting",
+    "before the launch") is shown as said."""
+    when = (when or "").strip()
+    if not when:
+        return "No date given"
+    phrases = ("by ", "before ", "after ", "next", "this ", "within ", "in ", "on ", "at ", "during ", "until ", "end ",
+               "immediately", "now", "asap", "soon", "today", "tonight", "tomorrow", "later")
+    return when[:1].upper() + when[1:] if when.lower().startswith(phrases) else f"By {when}"
+
+
 def with_names(text: str, names: dict) -> str:
     """Speaker labels the notes model copied from the transcript ("S2 will...") shown as names."""
     return re.sub(r"\bS(\d+)\b", lambda m: speaker_name(m[0], names), text or "")

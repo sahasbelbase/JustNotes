@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QInputDialog
 from ..live import turns
 from ..notes.summarize import to_markdown
 from . import icons
-from .widgets import (SPEAKER_COLORS, Card, button, clear, clock, eyebrow, label, lang_chip, seconds, speaker_name,
+from .widgets import (deadline, SPEAKER_COLORS, Card, button, clear, clock, eyebrow, label, lang_chip, seconds, speaker_name,
                       when, with_names)
 
 
@@ -158,6 +158,11 @@ class NotePage(QWidget):
         self.page.addStretch()
 
     def _notes(self, left, note, notes, names) -> None:
+        if notes.get("main_point"):
+            main = Card()
+            main.box.addWidget(eyebrow("Main point"))
+            main.box.addWidget(label(with_names(notes["main_point"], names), size=17, bold=True, wrap=True, select=True))
+            left.addWidget(main)
         summary = Card()
         summary.box.addWidget(eyebrow("Summary"))
         summary.box.addWidget(label(with_names(notes.get("summary", ""), names), size=15, wrap=True, select=True))
@@ -195,14 +200,34 @@ class NotePage(QWidget):
             text.setSpacing(0)
             who = with_names(a.get("who") or "", names) or "Not assigned"
             text.addWidget(label(f"<b>{who}</b> {with_names(a['what'], names)}", wrap=True))
-            text.addWidget(label(f"By {a['when']}" if a.get("when") else "No date given", "helpText"))
+            text.addWidget(label(deadline(a.get("when")), "helpText"))
             row.addLayout(text, 1)
             row.addWidget(time_button(a["at"], lambda _=False, at=a["at"]: self.play_from(seconds(at))), 0, Qt.AlignmentFlag.AlignTop)
             return row
 
+        def topic(i, t):
+            row = QHBoxLayout()
+            row.addWidget(time_button(t["at"], lambda _=False, a=t["at"]: self.play_from(seconds(a))), 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(label(with_names(t["title"], names), wrap=True), 1)
+            return row
+
+        def number(i, n):
+            row = QHBoxLayout()
+            text = QVBoxLayout()
+            text.setSpacing(0)
+            text.addWidget(label(f"<b>{n['value']}</b>", wrap=True))
+            text.addWidget(label(f"{speaker_name(n['speaker'], names)}: “{n['text']}”", "helpText", wrap=True, select=True))
+            row.addLayout(text, 1)
+            row.addWidget(time_button(n["at"], lambda _=False, a=n["at"]: self.play_from(seconds(a))), 0, Qt.AlignmentFlag.AlignTop)
+            return row
+
+        section("Topics", notes.get("topics"), topic)
         section("Decisions", notes.get("decisions"), plain("check", "#10B981"))
         section("Action items", notes.get("action_items"), task)
+        section("Open questions", notes.get("open_questions"), plain("search", "#F59E0B"))
+        section("Next steps and next meeting", notes.get("next_steps"), plain("chevron-right", "#3B82F6"))
         section("Key points", notes.get("key_points"), plain("chevron-right", icons.ICON_MUTED))
+        section("Numbers and dates said", notes.get("numbers"), number)
         foot = Card("surfaceRaised")
         row = QHBoxLayout()
         row.addWidget(label(f"Written on this Mac{' by ' + note['notes_model'].replace('.gguf', '') if note.get('notes_model') else ''}. "
@@ -276,11 +301,14 @@ class NotePage(QWidget):
         note = self.store.get(self.note_id)
         names = note["speakers"] or {}
         notes = note["notes"] or {"summary": "", "key_points": [], "decisions": [], "action_items": []}
-        named = {"summary": with_names(notes.get("summary", ""), names),
-                 "key_points": [{**k, "text": with_names(k["text"], names)} for k in notes.get("key_points", [])],
-                 "decisions": [{**d, "text": with_names(d["text"], names)} for d in notes.get("decisions", [])],
+        named = {"main_point": with_names(notes.get("main_point", ""), names),
+                 "summary": with_names(notes.get("summary", ""), names),
+                 "topics": [{**t, "title": with_names(t["title"], names)} for t in notes.get("topics", [])],
                  "action_items": [{**a, "who": with_names(a.get("who", ""), names), "what": with_names(a["what"], names)}
-                                  for a in notes.get("action_items", [])]}
+                                  for a in notes.get("action_items", [])],
+                 "numbers": [{**n, "speaker": speaker_name(n["speaker"], names)} for n in notes.get("numbers", [])]}
+        for key in ("key_points", "decisions", "open_questions", "next_steps"):
+            named[key] = [{**k, "text": with_names(k["text"], names)} for k in notes.get(key, [])]
         return to_markdown(named, note["title"])
 
     def _copy(self) -> None:
