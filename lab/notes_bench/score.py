@@ -1,7 +1,7 @@
 """Score the meeting-notes runs (lab/notes_bench/run.py).
 
     PYTHONPATH=. .venv/bin/python lab/notes_bench/score.py checks          # counting only, fast
-    PYTHONPATH=. .venv/bin/python lab/notes_bench/score.py judge [model]   # adds the judge's verdicts (resumable)
+    PYTHONPATH=. .venv/bin/python lab/notes_bench/score.py judge [model] [single|chunked]   # adds the judge's verdicts (resumable)
     PYTHONPATH=. .venv/bin/python lab/notes_bench/score.py report          # results.json from both
 
 Counting checks, per run:
@@ -188,8 +188,8 @@ def questions(record: dict, meeting: dict) -> list:
     return out
 
 
-def run_judge(judge_name: str) -> None:
-    runs = sorted(p for p in out_dir().glob("*/*/*.json") if not p.name.startswith("_") and not p.name.endswith(".judge.json"))
+def run_judge(judge_name: str, approach: str = "*") -> None:
+    runs = sorted(p for p in out_dir().glob(f"*/{approach}/*.json") if not p.name.startswith("_") and not p.name.endswith(".judge.json"))
     todo = []
     for path in runs:
         record = renormalized(json.loads(path.read_text(encoding="utf-8")))
@@ -254,7 +254,7 @@ def report() -> dict:
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "report"
     if what == "judge":
-        run_judge(sys.argv[2] if len(sys.argv) > 2 else "Qwen3.5-9B")
+        run_judge(sys.argv[2] if len(sys.argv) > 2 else "Qwen3.5-9B", sys.argv[3] if len(sys.argv) > 3 else "*")
     else:
         report()
         print(f"Wrote {lab_dir() / 'notes_bench' / 'results.json'}")
