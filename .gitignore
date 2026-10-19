@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+build/
+dist/
+# Recordings, models and results live outside the repo (~/Documents/JustNotes-lab)
+*.wav
+*.gguf
+*.onnx
