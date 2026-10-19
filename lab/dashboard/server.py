@@ -2,6 +2,7 @@
 
 Shows long jobs (downloads, setup, tests, training curves and audio samples) from
 ~/Documents/JustNotes-lab/jobs/, and how far the voice recordings have come.
+/listen is the blind listening test for the voice comparison (lab/tts/listen.py).
 
     PYTHONPATH=. .venv/bin/python lab/dashboard/server.py
 """
@@ -10,12 +11,14 @@ from __future__ import annotations
 
 import http.server
 import json
+import re
 import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from lab.jobs import all_jobs, lab_dir
 from lab.recorder import server as recorder
+from lab.tts import listen
 
 HERE = Path(__file__).parent
 PORT = 8767
@@ -52,6 +55,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(all_jobs())
         if url.path == "/api/voice":
             return self._send(voice())
+        if url.path == "/api/listen":
+            return self._send(listen.state())
+        if m := re.fullmatch(r"/listen/audio/([\w-]+)/([ABCD])\.wav", url.path):
+            if m[1] not in listen.ITEMS:
+                return self._send({"error": "not found"}, code=404)
+            return self._send(listen.clip_bytes(m[1], m[2]), "audio/wav")
+        if url.path == "/listen":
+            return self._send((HERE / "listen.html").read_bytes(), "text/html; charset=utf-8")
         if url.path == "/audio":  # training samples; only files inside the lab folder
             path = Path(parse_qs(url.query).get("path", [""])[0]).resolve()
             inside = lab_dir().resolve() in path.parents
@@ -59,6 +70,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self._send({"error": "not found"}, code=404)
             return self._send(path.read_bytes(), "audio/wav")
         return self._send((HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/listen":
+            return self._send({"error": "unknown"}, code=404)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        try:
+            listen.rate(body.get("item", ""), body.get("letter", ""), int(body.get("like", 0)), int(body.get("clear", 0)),
+                        bool(body.get("wrong_words")))
+        except (ValueError, TypeError) as e:
+            return self._send({"error": str(e)}, code=400)
+        return self._send(listen.state())
 
     def log_message(self, *args):
         pass
