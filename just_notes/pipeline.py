@@ -85,7 +85,7 @@ def finish_recording(store: Store, note_id: int, audio: np.ndarray, lines: List[
         languages |= {"en", "ne"} if t["lang"] == "mixed" else {t["lang"]}
     speakers = sorted({t["speaker"] for t in transcript})
     fields = {"transcript": transcript, "duration": round(len(audio) / SAMPLE_RATE, 1), "languages": sorted(languages),
-              "speakers": {s: "" for s in speakers}, "status": "writing"}
+              "speakers": {s: "" for s in speakers}, "status": "writing", "kind": "memo" if len(speakers) <= 1 else "meeting"}
     if settings.keep_audio != "never":
         fields["audio"] = str(save_audio(note_id, audio))
     store.update(note_id, **fields)
@@ -97,6 +97,22 @@ def finish_recording(store: Store, note_id: int, audio: np.ndarray, lines: List[
         store.update(note_id, status="failed")
         progress("No notes model on this Mac yet")
         return
+    write_notes(store, note_id, transcript, path, writer, progress)
+
+
+def rewrite_notes(store: Store, note_id: int, settings: Settings, writer: NotesWriter,
+                  progress: Callable[[str], None] = lambda _: None) -> None:
+    """"Write the notes again" (or "Try again" after a failure), from the saved transcript."""
+    note = store.get(note_id)
+    path = notes_model_path(settings)
+    if note is None or not note["transcript"] or path is None:
+        return
+    store.update(note_id, status="writing")
+    write_notes(store, note_id, note["transcript"], path, writer, progress)
+
+
+def write_notes(store: Store, note_id: int, transcript: List[dict], path: Path, writer: NotesWriter,
+                progress: Callable[[str], None]) -> None:
     progress("Writing notes")
     try:
         notes, model_name = writer.write(path, transcript)

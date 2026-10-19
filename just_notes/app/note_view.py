@@ -1,0 +1,293 @@
+"""One meeting or memo: the notes beside the transcript. Every note shows the time it came from, and
+tapping a time plays the recording from there, so anything important can be checked by ear."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton,
+                               QScrollArea, QSlider, QVBoxLayout, QWidget)
+
+from ..notes.summarize import to_markdown
+from . import icons
+from .widgets import (SPEAKER_COLORS, Card, button, clear, clock, eyebrow, label, lang_chip, seconds, speaker_name,
+                      when, with_names)
+
+
+def time_button(at: str, on_click) -> QPushButton:
+    b = QPushButton(at)
+    b.setObjectName("chipBtn")
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setToolTip(f"Play from {at}")
+    b.setStyleSheet("font-family: 'JetBrains Mono'; color: #2563EB; font-weight: 700;")
+    b.clicked.connect(on_click)
+    return b
+
+
+class NotePage(QWidget):
+    back = Signal()
+    rewrite = Signal(int)
+    changed = Signal()
+
+    def __init__(self, store):
+        super().__init__()
+        self.store = store
+        self.note_id = None
+        self.player = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        self.page = QVBoxLayout(body)
+        self.page.setContentsMargins(36, 20, 36, 36)
+        self.page.setSpacing(14)
+
+    # ── Audio ──────────────────────────────────────────────────────────────
+
+    def _player(self):
+        if self.player is None:
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+
+            self.player = QMediaPlayer(self)
+            self.audio_out = QAudioOutput(self)
+            self.player.setAudioOutput(self.audio_out)
+            self.player.positionChanged.connect(self._position)
+            self.player.playbackStateChanged.connect(lambda _: self._play_icon())
+        return self.player
+
+    def play_from(self, at: float) -> None:
+        note = self.store.get(self.note_id)
+        if not note or not note.get("audio") or not Path(note["audio"]).exists():
+            return
+        p = self._player()
+        if p.source().toLocalFile() != note["audio"]:
+            p.setSource(QUrl.fromLocalFile(note["audio"]))
+        p.setPosition(int(max(0.0, at - 1.0) * 1000))  # a second early, to hear it come up
+        p.play()
+
+    def _toggle(self) -> None:
+        p = self._player()
+        from PySide6.QtMultimedia import QMediaPlayer
+
+        if p.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+            p.pause()
+        else:
+            self.play_from(p.position() / 1000 + 1.0 if p.position() else 0.0)
+
+    def _position(self, ms: int) -> None:
+        if hasattr(self, "slider") and not self.slider.isSliderDown():
+            self.slider.setValue(ms)
+            self.where.setText(f"{clock(ms / 1000)} / {clock(self.duration)}")
+
+    def _play_icon(self) -> None:
+        if not hasattr(self, "play_btn") or self.player is None:
+            return
+        from PySide6.QtMultimedia import QMediaPlayer
+
+        playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        self.play_btn.setIcon(icons.icon("pause" if playing else "play", color="#FFFFFF", size=14))
+
+    # ── Page ───────────────────────────────────────────────────────────────
+
+    def show_note(self, note_id: int) -> None:
+        if self.player is not None and note_id != self.note_id:
+            self.player.stop()
+        self.note_id = note_id
+        self.refresh()
+
+    def refresh(self) -> None:
+        note = self.store.get(self.note_id) if self.note_id else None
+        clear(self.page)
+        if note is None:
+            return
+        names = note["speakers"] or {}
+        self.duration = note["duration"]
+
+        self.page.addWidget(button("All notes", "linkBtn", icon="back", on_click=self.back.emit), 0, Qt.AlignmentFlag.AlignLeft)
+        top = QHBoxLayout()
+        head = QVBoxLayout()
+        head.setSpacing(4)
+        title = QLineEdit(note["title"])
+        title.setStyleSheet("font-size: 20px; font-weight: 700; background: transparent; border: 1px solid transparent; padding: 2px 0;")
+        title.editingFinished.connect(lambda: (self.store.update(self.note_id, title=title.text().strip() or note["title"]), self.changed.emit()))
+        head.addWidget(title)
+        meta = QHBoxLayout()
+        meta.setSpacing(8)
+        people = ", ".join(speaker_name(s, names) for s in sorted(names))
+        meta.addWidget(label(" · ".join(x for x in (when(note["created"]), clock(note["duration"]), people) if x), "helpText"))
+        for lang in note["languages"] or []:
+            meta.addWidget(lang_chip(lang))
+        meta.addStretch()
+        head.addLayout(meta)
+        top.addLayout(head, 1)
+        top.addWidget(button("Copy as Markdown", icon="copy", on_click=self._copy), 0, Qt.AlignmentFlag.AlignBottom)
+        top.addWidget(button("Export…", icon="download", on_click=self._export), 0, Qt.AlignmentFlag.AlignBottom)
+        self.page.addLayout(top)
+
+        if note["status"] in ("recording", "transcribing", "writing", "failed"):
+            banner = Card("surfaceRaised")
+            row = QHBoxLayout()
+            text = {"recording": "Still recording.", "transcribing": "Writing the transcript on this Mac…",
+                    "writing": "Writing the notes on this Mac. The transcript is ready below.",
+                    "failed": "The notes couldn't be written. The transcript is safe."}[note["status"]]
+            row.addWidget(label(text, wrap=True), 1)
+            if note["status"] == "failed":
+                row.addWidget(button("Try again", "primaryBtn", on_click=lambda: self.rewrite.emit(self.note_id)))
+            banner.box.addLayout(row)
+            self.page.addWidget(banner)
+
+        cols = QHBoxLayout()
+        cols.setSpacing(20)
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        notes = note["notes"]
+        if notes:
+            self._notes(left, note, notes, names)
+        left.addStretch()
+        lw = QWidget()
+        lw.setLayout(left)
+        cols.addWidget(lw, 3, Qt.AlignmentFlag.AlignTop)
+        cols.addWidget(self._transcript(note, names), 2, Qt.AlignmentFlag.AlignTop)
+        self.page.addLayout(cols)
+        self.page.addStretch()
+
+    def _notes(self, left, note, notes, names) -> None:
+        summary = Card()
+        summary.box.addWidget(eyebrow("Summary"))
+        summary.box.addWidget(label(with_names(notes.get("summary", ""), names), size=15, wrap=True, select=True))
+        left.addWidget(summary)
+
+        def section(title, items, render):
+            if not items:
+                return
+            card = Card()
+            card.box.addWidget(eyebrow(title))
+            for i, item in enumerate(items):
+                card.box.addLayout(render(i, item))
+            left.addWidget(card)
+
+        def plain(icon_name, color):
+            def render(i, item):
+                row = QHBoxLayout()
+                mark = QLabel()
+                mark.setPixmap(icons.pixmap(icon_name, color=color, size=15))
+                row.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
+                row.addWidget(label(with_names(item["text"], names), wrap=True, select=True), 1)
+                row.addWidget(time_button(item["at"], lambda _=False, a=item["at"]: self.play_from(seconds(a))), 0, Qt.AlignmentFlag.AlignTop)
+                return row
+            return render
+
+        done = set(note["done_tasks"])
+
+        def task(i, a):
+            row = QHBoxLayout()
+            tick = QCheckBox()
+            tick.setChecked(i in done)
+            tick.toggled.connect(lambda on, i=i: (self.store.set_task_done(self.note_id, i, on), self.changed.emit()))
+            row.addWidget(tick, 0, Qt.AlignmentFlag.AlignTop)
+            text = QVBoxLayout()
+            text.setSpacing(0)
+            who = with_names(a.get("who") or "", names) or "Not assigned"
+            text.addWidget(label(f"<b>{who}</b> {with_names(a['what'], names)}", wrap=True))
+            text.addWidget(label(f"By {a['when']}" if a.get("when") else "No date given", "helpText"))
+            row.addLayout(text, 1)
+            row.addWidget(time_button(a["at"], lambda _=False, at=a["at"]: self.play_from(seconds(at))), 0, Qt.AlignmentFlag.AlignTop)
+            return row
+
+        section("Decisions", notes.get("decisions"), plain("check", "#10B981"))
+        section("Action items", notes.get("action_items"), task)
+        section("Key points", notes.get("key_points"), plain("chevron-right", icons.ICON_MUTED))
+        foot = Card("surfaceRaised")
+        row = QHBoxLayout()
+        row.addWidget(label(f"Written on this Mac{' by ' + note['notes_model'].replace('.gguf', '') if note.get('notes_model') else ''}. "
+                            "Tap a time to hear that moment and check it.", "helpText", wrap=True), 1)
+        row.addWidget(button("Write the notes again", icon="refresh", on_click=lambda: self.rewrite.emit(self.note_id)))
+        foot.box.addLayout(row)
+        left.addWidget(foot)
+
+    def _transcript(self, note, names) -> QWidget:
+        card = Card(spacing=0)
+        has_audio = bool(note.get("audio")) and Path(note["audio"]).exists()
+        if has_audio:
+            bar = Card("surfaceRaised")
+            row = QHBoxLayout()
+            self.play_btn = QPushButton()
+            self.play_btn.setObjectName("primaryBtn")
+            self.play_btn.setFixedSize(32, 32)
+            self.play_btn.setIcon(icons.icon("play", color="#FFFFFF", size=14))
+            self.play_btn.setToolTip("Play or pause")
+            self.play_btn.clicked.connect(self._toggle)
+            row.addWidget(self.play_btn)
+            self.slider = QSlider(Qt.Orientation.Horizontal)
+            self.slider.setRange(0, int(note["duration"] * 1000))
+            self.slider.sliderReleased.connect(lambda: self.play_from(self.slider.value() / 1000 + 1.0))
+            row.addWidget(self.slider, 1)
+            self.where = label(f"0:00 / {clock(note['duration'])}", "helpText")
+            row.addWidget(self.where)
+            bar.box.addLayout(row)
+            card.box.addWidget(bar)
+        inner = QVBoxLayout()
+        inner.setContentsMargins(0, 10, 0, 0)
+        inner.setSpacing(2)
+        inner.addWidget(label("Transcript", size=14, bold=True))
+        if len(names) > 1:
+            inner.addWidget(label("Tap a speaker to give them a name.", "helpText"))
+        order = sorted(names)
+        for turn in note["transcript"] or []:
+            color = SPEAKER_COLORS[order.index(turn["speaker"]) % len(SPEAKER_COLORS)] if turn["speaker"] in order else "#5F6368"
+            head = QHBoxLayout()
+            head.setSpacing(6)
+            who = QPushButton(speaker_name(turn["speaker"], names))
+            who.setObjectName("linkBtn")
+            who.setCursor(Qt.CursorShape.PointingHandCursor)
+            who.setStyleSheet(f"color: {color}; font-weight: 700; padding: 0;")
+            who.clicked.connect(lambda _=False, s=turn["speaker"]: self._name(s))
+            head.addWidget(who)
+            at = clock(turn["start"])
+            if has_audio:
+                head.addWidget(time_button(at, lambda _=False, t=turn["start"]: self.play_from(t + 1.0)))
+            else:
+                head.addWidget(label(at, "helpText"))
+            head.addStretch()
+            inner.addSpacing(8)
+            inner.addLayout(head)
+            inner.addWidget(label(turn["text"], wrap=True, select=True))
+        card.box.addLayout(inner)
+        card.setMinimumWidth(320)
+        return card
+
+    def _name(self, speaker: str) -> None:
+        note = self.store.get(self.note_id)
+        names = dict(note["speakers"] or {})
+        name, ok = QInputDialog.getText(self, "Name this speaker", f"Who is {speaker_name(speaker, names)}?", text=names.get(speaker, ""))
+        if ok:
+            names[speaker] = name.strip()
+            self.store.update(self.note_id, speakers=names)
+            self.refresh()
+            self.changed.emit()
+
+    def _markdown(self) -> str:
+        note = self.store.get(self.note_id)
+        names = note["speakers"] or {}
+        notes = note["notes"] or {"summary": "", "key_points": [], "decisions": [], "action_items": []}
+        named = {"summary": with_names(notes.get("summary", ""), names),
+                 "key_points": [{**k, "text": with_names(k["text"], names)} for k in notes.get("key_points", [])],
+                 "decisions": [{**d, "text": with_names(d["text"], names)} for d in notes.get("decisions", [])],
+                 "action_items": [{**a, "who": with_names(a.get("who", ""), names), "what": with_names(a["what"], names)}
+                                  for a in notes.get("action_items", [])]}
+        return to_markdown(named, note["title"])
+
+    def _copy(self) -> None:
+        QGuiApplication.clipboard().setText(self._markdown())
+
+    def _export(self) -> None:
+        note = self.store.get(self.note_id)
+        default = str(Path.home() / "Documents" / f"{note['title']}.md")
+        path, _ = QFileDialog.getSaveFileName(self, "Export notes", default, "Markdown (*.md)")
+        if path:
+            Path(path).write_text(self._markdown(), encoding="utf-8")

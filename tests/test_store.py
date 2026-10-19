@@ -61,3 +61,20 @@ def test_open_action_items_come_from_every_note_until_ticked(store):
     assert store.get(first)["done_tasks"] == [0]
     store.update(first, notes=NOTES)  # notes written again: ticks start over
     assert len(store.open_tasks()) == 3
+
+
+def test_marked_moments_are_kept_and_old_libraries_gain_the_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.sqlite"
+    db = sqlite3.connect(path)  # a library made before marks existed
+    db.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'meeting', "
+               "created REAL NOT NULL, duration REAL NOT NULL DEFAULT 0, languages TEXT NOT NULL DEFAULT '[]', "
+               "speakers TEXT NOT NULL DEFAULT '{}', audio TEXT, transcript TEXT NOT NULL DEFAULT '[]', notes TEXT, "
+               "notes_model TEXT, status TEXT NOT NULL DEFAULT 'ready')")
+    db.commit()
+    db.close()
+    s = Store(path)
+    note_id = s.add("Old", marks=[12.5])
+    assert s.get(note_id)["marks"] == [12.5]
+    s.close()

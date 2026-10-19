@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS notes (
     transcript TEXT NOT NULL DEFAULT '[]',         -- [{"speaker", "start", "end", "text", "lang"}]
     notes TEXT,                                    -- the notes (summarize.NOTES_SCHEMA), once written
     notes_model TEXT,                              -- which model wrote them
-    status TEXT NOT NULL DEFAULT 'ready'           -- recording | transcribing | writing | ready | failed
+    status TEXT NOT NULL DEFAULT 'ready',          -- recording | transcribing | writing | ready | failed
+    marks TEXT NOT NULL DEFAULT '[]'               -- seconds the user marked as important
 );
 CREATE TABLE IF NOT EXISTS done_tasks (
     note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
@@ -40,7 +41,7 @@ CREATE TABLE IF NOT EXISTS done_tasks (
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, body, tokenize='trigram');
 """
 
-JSON_FIELDS = ("languages", "speakers", "transcript", "notes")
+JSON_FIELDS = ("languages", "speakers", "transcript", "notes", "marks")
 
 
 def default_path() -> Path:
@@ -70,6 +71,9 @@ class Store:
             self._db.execute("PRAGMA foreign_keys = ON")
             self._db.execute("PRAGMA journal_mode = WAL")
             self._db.executescript(SCHEMA)
+            columns = {r[1] for r in self._db.execute("PRAGMA table_info(notes)")}
+            if "marks" not in columns:  # a library from before marks were kept
+                self._db.execute("ALTER TABLE notes ADD COLUMN marks TEXT NOT NULL DEFAULT '[]'")
 
     def close(self) -> None:
         with self._lock:
@@ -92,7 +96,7 @@ class Store:
         if not fields:
             return
         unknown = set(fields) - {"title", "kind", "created", "duration", "languages", "speakers", "audio", "transcript",
-                                 "notes", "notes_model", "status"}
+                                 "notes", "notes_model", "status", "marks"}
         if unknown:
             raise ValueError(f"unknown fields: {sorted(unknown)}")
         values = [json.dumps(v, ensure_ascii=False) if k in JSON_FIELDS else v for k, v in fields.items()]

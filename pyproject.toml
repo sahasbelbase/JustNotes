@@ -15,6 +15,7 @@ dependencies = [
     "pyobjc-framework-avfoundation>=12.2.2; sys_platform == 'darwin'",
     "pyobjc-framework-cocoa>=12.2.2; sys_platform == 'darwin'",
     "pyobjc-framework-speech>=12.2.2; sys_platform == 'darwin'",
+    "pyside6>=6.11.2",
 ]
 
 [dependency-groups]
