@@ -19,7 +19,10 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=9.1.1"]
+dev = [
+    "pyinstaller>=6.22.3",
+    "pytest>=9.1.1",
+]
 # Measuring and recording tools (not part of the app): Whisper checks English takes
 lab = ["faster-whisper>=1.2.1"]
 

@@ -187,6 +187,22 @@ def turns(lines: List[Line], max_gap: float = 2.0) -> List[dict]:
     return out
 
 
+def ask_speech_permission(wait_sec: float = 120.0) -> int:
+    """Show macOS's speech recognition prompt and wait for the answer (3 = allowed)."""
+    import Speech
+
+    answered = threading.Event()
+    result = {"status": 0}
+
+    def handler(status):
+        result["status"] = int(status)
+        answered.set()
+
+    Speech.SFSpeechRecognizer.requestAuthorization_(handler)
+    answered.wait(wait_sec)
+    return result["status"]
+
+
 def english_engine(log=sys.stderr):
     """Apple speech when this is the built app and it may listen, else Whisper small.en if its model is on
     this Mac, else None."""
@@ -196,8 +212,11 @@ def english_engine(log=sys.stderr):
         from .stt.mac_native_engine import MacNativeSTTEngine
 
         # Without permission (run from Terminal, or the user said no) Apple answers nothing and each
-        # stretch waits about 20 s for it, so check first. 3 = authorized.
-        if Speech.SFSpeechRecognizer.authorizationStatus() == 3:
+        # stretch waits about 20 s for it, so check first. 0 = not asked yet, 3 = authorized.
+        status = Speech.SFSpeechRecognizer.authorizationStatus()
+        if status == 0 and getattr(sys, "frozen", False):  # the built app may ask; Terminal can't
+            status = ask_speech_permission()
+        if status == 3:
             apple = MacNativeSTTEngine()
             if apple.is_available() and apple.load():
                 return apple, "Apple speech"
