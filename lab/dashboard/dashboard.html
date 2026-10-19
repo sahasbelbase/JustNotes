@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab Dashboard</title>
+<style>
+  :root { --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e4e2dc; --accent: #2f6fdb; --rec: #d23b2f; --good: #1f8a4c; --warn: #b26a00; --c1: #2f6fdb; --c2: #d2752f; --c3: #1f8a4c; --c4: #8a3fd2; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --card: #1f1f1d; --ink: #ecebe7; --muted: #9a9892; --line: #33322f; --accent: #6f9df0; --rec: #ef6f61; --good: #4cc27c; --warn: #e2a54a; --c1: #6f9df0; --c2: #f0a36f; --c3: #4cc27c; --c4: #b98af0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 28px 0 10px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; }
+  .head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .title { font-weight: 600; }
+  .state { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+  .running { color: var(--accent); } .done { color: var(--good); } .failed { color: var(--rec); }
+  .bar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 10px 0 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); transition: width .5s; }
+  .card.done .bar i { background: var(--good); }
+  .card.failed .bar i { background: var(--rec); }
+  .line { font-size: 14px; color: var(--muted); }
+  .stale { color: var(--warn); }
+  ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .tile { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-width: 110px; }
+  .tile b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .tile span { font-size: 12px; color: var(--muted); }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+  .chart { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 6px; }
+  .chart .name { font-size: 13px; font-weight: 600; }
+  .chart svg { width: 100%; height: auto; display: block; }
+  .legend { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
+  .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+  .samples { margin-top: 12px; }
+  .sample { border-top: 1px solid var(--line); padding: 8px 0; }
+  .sample audio { width: 100%; height: 34px; margin-top: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 8px; }
+  td, th { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  a { color: var(--accent); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  .empty { padding: 14px 20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Just Notes lab</h1>
+  <div class="muted small">Everything here runs on this Mac. Updates every few seconds.</div>
+
+  <h2>Running now</h2>
+  <div id="running"></div>
+
+  <h2>Your voice recordings</h2>
+  <div id="voice"><div class="card empty muted">Loading…</div></div>
+
+  <h2>Finished</h2>
+  <div id="finished"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const shown = {};  // only redraw a part when it changed, so audio keeps playing
+function setHTML(el, html) { if (shown[el.id] !== html) { el.innerHTML = html; shown[el.id] = html; } }
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function amount(v, unit) {
+  if (unit === "bytes") return v >= 1e9 ? (v / 1e9).toFixed(2) + " GB" : (v / 1e6).toFixed(0) + " MB";
+  return `${Math.round(v * 100) / 100}${unit ? " " + unit : ""}`;
+}
+function clock(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`;
+}
+function num(v) { return Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3); }
+
+// Curves sharing the part before "/" go on one chart: "loss/train" and "loss/held-out".
+function charts(series) {
+  const groups = {};
+  for (const [name, pts] of Object.entries(series || {})) {
+    const [group, line] = name.includes("/") ? name.split(/\/(.*)/) : [name, name];
+    (groups[group] = groups[group] || []).push([line, pts]);
+  }
+  return Object.entries(groups).map(([group, lines]) => chart(group, lines)).join("");
+}
+
+function chart(group, lines) {
+  const W = 320, H = 150, L = 40, R = 8, T = 8, B = 20;
+  const all = lines.flatMap(([, p]) => p);
+  if (!all.length) return "";
+  let x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]));
+  let y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  if (x1 === x0) x1 = x0 + 1;
+  if (y1 === y0) { y1 += Math.abs(y1) * 0.05 || 1; y0 -= Math.abs(y0) * 0.05 || 1; }
+  const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+  const sx = x => L + (x - x0) / (x1 - x0) * (W - L - R), sy = y => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  const grid = [0, 0.5, 1].map(f => {
+    const y = y0 + f * (y1 - y0);
+    return `<line x1="${L}" x2="${W - R}" y1="${sy(y)}" y2="${sy(y)}" stroke="var(--line)"/><text x="${L - 4}" y="${sy(y) + 4}" font-size="10" text-anchor="end" fill="var(--muted)">${num(y)}</text>`;
+  }).join("");
+  const xs = `<text x="${L}" y="${H - 4}" font-size="10" fill="var(--muted)">${num(x0)}</text><text x="${W - R}" y="${H - 4}" font-size="10" text-anchor="end" fill="var(--muted)">${num(x1)}</text>`;
+  const paths = lines.map(([, p], i) => {
+    const pts = p.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(" ");
+    const last = p[p.length - 1];
+    return `<polyline points="${pts}" fill="none" stroke="var(--c${i % 4 + 1})" stroke-width="2" stroke-linejoin="round"/>` +
+           `<circle cx="${sx(last[0])}" cy="${sy(last[1])}" r="3" fill="var(--c${i % 4 + 1})"/>`;
+  }).join("");
+  const legend = lines.map(([name, p], i) => `<span><i style="background:var(--c${i % 4 + 1})"></i>${esc(name)} ${num(p[p.length - 1][1])}</span>`).join("");
+  return `<div class="chart"><div class="name">${esc(group)}</div><svg viewBox="0 0 ${W} ${H}">${grid}${xs}${paths}</svg><div class="legend">${legend}</div></div>`;
+}
+
+function tiles(stats) {
+  const t = Object.entries(stats || {}).map(([k, v]) => `<div class="tile"><b>${typeof v === "number" ? num(v) : esc(v)}</b><span>${esc(k)}</span></div>`).join("");
+  return t ? `<div class="tiles">${t}</div>` : "";
+}
+
+function samples(list) {
+  if (!list || !list.length) return "";
+  const latest = list.slice(-6).reverse();
+  return `<div class="samples"><div class="name small"><b>Listen</b> <span class="muted">(newest first)</span></div>` + latest.map(s =>
+    `<div class="sample"><span class="small">step ${esc(s.step)} · ${esc(s.label)}</span>${s.text ? `<div>${esc(s.text)}</div>` : ""}
+     <audio controls preload="none" src="/audio?path=${encodeURIComponent(s.file)}"></audio></div>`).join("") + `</div>`;
+}
+
+function jobCard(container, j) {
+  const id = `job-${j.name}`;
+  let card = document.getElementById(id);
+  if (!card || card.parentElement !== container) {
+    if (card) card.remove();
+    card = document.createElement("div");
+    card.id = id;
+    const parts = ["top", "items", "stats", "charts", "samples"];
+    parts.forEach(p => delete shown[`${id}-${p}`]);
+    card.innerHTML = parts.map(p => `<div id="${id}-${p}"></div>`).join("");
+    container.appendChild(card);
+  }
+  card.className = `card ${j.state}`;
+  const now = Date.now() / 1000;
+  const pct = j.total ? Math.min(100, 100 * j.done / j.total) : (j.state === "done" ? 100 : 0);
+  const elapsed = (j.state === "running" ? now : j.updated) - j.started;
+  const left = j.state === "running" && j.done && j.total ? elapsed * (j.total - j.done) / j.done : null;
+  const stale = j.state === "running" && now - j.updated > 120;
+  setHTML($(`${id}-top`), `
+    <div class="head"><span class="title">${esc(j.title)}</span><span class="state ${esc(j.state)}">${esc(j.state)}</span></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="line">${j.total ? `${amount(j.done, j.unit)} of ${amount(j.total, j.unit)} (${pct.toFixed(0)}%) · ` : ""}${clock(elapsed)}${left !== null ? ` · about ${clock(left)} left` : ""}${stale ? `<span class="stale"> · no update for ${clock(now - j.updated)}</span>` : ""}</div>
+    ${j.note ? `<div class="line">${esc(j.note)}</div>` : ""}`);
+  const items = (j.items || []).map(i => `<li>${esc(i.name)}: ${esc(i.state)}</li>`).join("");
+  setHTML($(`${id}-items`), items ? `<ul>${items}</ul>` : "");
+  setHTML($(`${id}-stats`), tiles(j.stats));
+  setHTML($(`${id}-charts`), j.series ? `<div class="charts">${charts(j.series)}</div>` : "");
+  setHTML($(`${id}-samples`), samples(j.samples));
+}
+
+function renderJobs(jobs) {
+  const running = jobs.filter(j => j.state === "running"), finished = jobs.filter(j => j.state !== "running");
+  for (const [box, list, empty] of [[$("running"), running, "Nothing running right now."], [$("finished"), finished, "Nothing finished yet."]]) {
+    const keep = new Set(list.map(j => `job-${j.name}`));
+    [...box.children].forEach(c => { if (!keep.has(c.id)) c.remove(); });
+    list.forEach(j => jobCard(box, j));
+    if (!list.length) box.innerHTML = `<div class="card empty muted" id="${box.id}-empty">${empty}</div>`;
+  }
+}
+
+const langName = { ne: "Nepali", en: "English", mixed: "Mixed" };
+function renderVoice(lists) {
+  if (!lists.length) { setHTML($("voice"), `<div class="card empty muted">No recordings yet.</div>`); return; }
+  setHTML($("voice"), lists.map(v => {
+    const rows = {};
+    for (const [k, m] of Object.entries(v.minutes)) { const [lang, set] = k.split(" "); (rows[lang] = rows[lang] || {})[set] = m; }
+    const total = Object.values(v.minutes).reduce((a, b) => a + b, 0);
+    const table = Object.entries(rows).map(([lang, r]) => `<tr><td>${langName[lang] || esc(lang)}</td><td>${(r.train || 0).toFixed(1)}</td><td>${(r.test || 0).toFixed(1)}</td></tr>`).join("");
+    const rv = v.review;
+    return `<div class="card"><div class="head"><span class="title">Reading list: ${esc(v.name)}</span><span class="small muted">${v.done} of ${v.total} sentences${v.skipped ? `, ${v.skipped} skipped` : ""}</span></div>
+      <div class="bar"><i style="width:${100 * v.done / v.total}%"></i></div>
+      <table><tr><th>Language</th><th>Training min</th><th>Held-out min</th></tr>${table}
+        <tr><td><b>Total</b></td><td colspan="2"><b>${total.toFixed(1)} min</b> <span class="muted small">(with about 0.9 s of silence per take)</span></td></tr></table>
+      <div class="line" style="margin-top:8px">Room check: ${v.room ? `${v.room.noise_db} dBFS (${esc(v.room.verdict)})` : "not done"} ·
+        Review: ${rv.answered} of ${rv.listed} answered${rv.answered < rv.listed ? ` · <a href="http://127.0.0.1:8766/review">finish the review</a>` : ""}</div></div>`;
+  }).join(""));
+}
+
+function poll() {
+  fetch("/api/jobs").then(r => r.json()).then(renderJobs).catch(() => {});
+  fetch("/api/voice").then(r => r.json()).then(renderVoice).catch(() => {});
+}
+poll(); setInterval(poll, 3000);
+</script>
+</body>
+</html>

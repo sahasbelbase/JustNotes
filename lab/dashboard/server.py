@@ -1,0 +1,69 @@
+"""The lab dashboard: http://127.0.0.1:8767 (reachable from this Mac only).
+
+Shows long jobs (downloads, setup, tests, training curves and audio samples) from
+~/Documents/JustNotes-lab/jobs/, and how far the voice recordings have come.
+
+    PYTHONPATH=. .venv/bin/python lab/dashboard/server.py
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from lab.jobs import all_jobs, lab_dir
+from lab.recorder import server as recorder
+
+HERE = Path(__file__).parent
+PORT = 8767
+_recorder_lock = threading.Lock()  # configure() points the recorder module at one reading list at a time
+
+
+def voice() -> list:
+    """Each reading list that has takes: sentences kept, minutes by language and set, takes left to review."""
+    out = []
+    with _recorder_lock:
+        for path in sorted((HERE.parent / "recorder").glob("sentences_*.jsonl")):
+            recorder.configure(path)
+            if not recorder.LOG.exists():
+                continue
+            s, review = recorder.state(), recorder.review_items()
+            out.append({"name": path.stem.replace("sentences_", ""), "done": s["done"], "total": s["total"],
+                        "skipped": s["skipped"], "minutes": s["minutes"], "room": s["room"],
+                        "review": {"listed": len(review), "answered": sum(1 for i in review if i["said"])}})
+    return out
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def _send(self, body, kind="application/json", code=200):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/api/jobs":
+            return self._send(all_jobs())
+        if url.path == "/api/voice":
+            return self._send(voice())
+        if url.path == "/audio":  # training samples; only files inside the lab folder
+            path = Path(parse_qs(url.query).get("path", [""])[0]).resolve()
+            inside = lab_dir().resolve() in path.parents
+            if not (inside and path.suffix == ".wav" and path.is_file()):
+                return self._send({"error": "not found"}, code=404)
+            return self._send(path.read_bytes(), "audio/wav")
+        return self._send((HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    print(f"Dashboard: http://127.0.0.1:{PORT}", flush=True)
+    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
