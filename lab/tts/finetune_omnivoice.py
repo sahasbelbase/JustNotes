@@ -97,7 +97,7 @@ def parse_args():
     p.add_argument("--no-start-sample", action="store_true", help="skip the step-0 samples of the untouched model")
     p.add_argument("--stop-after", type=int, default=0, help="stop this session after this many steps (0 = run to --steps)")
     p.add_argument("--resume", default="auto", help="auto (newest checkpoint in the run folder), a checkpoint path, or none")
-    p.add_argument("--device", choices=["mps", "cpu"], default="mps")
+    p.add_argument("--device", choices=["mps", "cuda", "cpu"], default="mps")
     p.add_argument("--seed", type=int, default=42)
     a = p.parse_args()
     if a.lr is None:
@@ -107,7 +107,18 @@ def parse_args():
     if a.device == "mps" and not torch.backends.mps.is_available():
         print("mps not available, using cpu")
         a.device = "cpu"
+    if a.device == "cuda" and a.precision == "bf16" and not torch.cuda.is_bf16_supported(including_emulation=False):
+        raise SystemExit("this GPU has no bf16 (e.g. T4, P100): use --precision fp16, which adds a grad scaler")
     return a
+
+
+def gpu_gb(device: torch.device) -> float:
+    """Memory the GPU backend holds now (mps driver, or cuda reserved)."""
+    if device.type == "mps":
+        return torch.mps.driver_allocated_memory() / 2**30
+    if device.type == "cuda":
+        return torch.cuda.memory_reserved() / 2**30
+    return 0.0
 
 
 class Log:
@@ -207,7 +218,8 @@ def main() -> None:
         for n, prm in model.named_parameters():
             if not n.startswith("audio_tokenizer"):
                 prm.requires_grad_(True)
-    model.audio_tokenizer.to("cpu")
+    if device.type == "mps":  # the Higgs tokenizer does not run on mps; on cuda it stays on the GPU
+        model.audio_tokenizer.to("cpu")
     if args.grad_ckpt:
         model.llm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     trainable = [(n, prm) for n, prm in model.named_parameters() if prm.requires_grad]
@@ -220,7 +232,9 @@ def main() -> None:
     proc = OmniVoiceSampleProcessor(text_tokenizer=tok, num_channels=8, audio_mask_id=1024, **PROC)
     collate = PaddingDataCollator(proc, args.batch_tokens)
     amp = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(args.precision)
-    if amp is torch.float16:
+    # fp16 needs loss scaling against underflow; only cuda has a scaler here (bf16 and fp32 need none)
+    scaler = torch.amp.GradScaler("cuda", enabled=amp is torch.float16 and device.type == "cuda")
+    if amp is torch.float16 and not scaler.is_enabled():
         log("note: fp16 autocast without a grad scaler; use bf16 unless you have a reason")
 
     def forward(batch: dict):
@@ -282,6 +296,8 @@ def main() -> None:
         model.audio_tokenizer.eval()
         if device.type == "mps":
             torch.mps.empty_cache()
+        elif device.type == "cuda":
+            torch.cuda.empty_cache()
 
     # ---- optimizer and schedule (as upstream: AdamW, cosine with warmup)
     from transformers import get_cosine_schedule_with_warmup
@@ -306,8 +322,10 @@ def main() -> None:
             rng = {"python": random.getstate(), "torch": torch.get_rng_state()}
             if device.type == "mps":
                 rng["mps"] = torch.mps.get_rng_state()
-            torch.save({"optimizer": opt.state_dict(), "scheduler": sched.state_dict(), "state": st, "rng": rng},
-                       tmp / "trainer_state.pt")
+            elif device.type == "cuda":
+                rng["cuda"] = torch.cuda.get_rng_state()
+            torch.save({"optimizer": opt.state_dict(), "scheduler": sched.state_dict(), "scaler": scaler.state_dict(),
+                        "state": st, "rng": rng}, tmp / "trainer_state.pt")
             (tmp / "job_state.json").write_text(json.dumps({k: job.data.get(k) for k in ("series", "samples", "stats")},
                                                            ensure_ascii=False), encoding="utf-8")
         shutil.rmtree(final, ignore_errors=True)
@@ -334,6 +352,10 @@ def main() -> None:
         torch.set_rng_state(ts["rng"]["torch"])
         if device.type == "mps" and "mps" in ts["rng"]:
             torch.mps.set_rng_state(ts["rng"]["mps"])
+        elif device.type == "cuda" and "cuda" in ts["rng"]:
+            torch.cuda.set_rng_state(ts["rng"]["cuda"])
+        if ts.get("scaler"):
+            scaler.load_state_dict(ts["scaler"])
         js = json.loads((ckpt / "job_state.json").read_text(encoding="utf-8"))
         for k, v in js.items():
             if v is not None:
@@ -341,8 +363,13 @@ def main() -> None:
         log(f"resumed from {ckpt} at step {st['step']} (epoch {st['epoch']}, batch {st['batch_pos']})")
 
     def stats(extra: dict | None = None) -> dict:
-        mem = {"mps_driver_gb": round(torch.mps.driver_allocated_memory() / 2**30, 2)} if device.type == "mps" else {}
-        st["peak_driver_gb"] = max(st.get("peak_driver_gb", 0), mem.get("mps_driver_gb", 0))
+        mem = {}
+        if device.type == "mps":
+            mem = {"mps_driver_gb": round(gpu_gb(device), 2)}
+        elif device.type == "cuda":
+            mem = {"cuda_reserved_gb": round(gpu_gb(device), 2),
+                   "peak_cuda_alloc_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2)}
+        st["peak_driver_gb"] = max(st.get("peak_driver_gb", 0), mem.get("mps_driver_gb", mem.get("cuda_reserved_gb", 0)))
         times = st["step_times"][-50:]
         return {"step": st["step"], "epoch": st["epoch"], "lr": f"{sched.get_last_lr()[0]:.2e}",
                 "s_per_step": round(float(np.median(times)), 2) if times else None,
@@ -392,14 +419,18 @@ def main() -> None:
             t = time.perf_counter()
             for b in group:
                 loss = forward(b)
-                (loss / len(group)).backward()
+                scaler.scale(loss / len(group)).backward()
                 window.append(loss.item())
+            scaler.unscale_(opt)  # no-op when the scaler is off
             gnorm = torch.nn.utils.clip_grad_norm_([prm for _, prm in trainable], args.max_grad_norm).item()
-            opt.step()
+            scaler.step(opt)  # skips the step if fp16 gradients overflowed
+            scaler.update()
             sched.step()
             opt.zero_grad(set_to_none=True)
             if device.type == "mps":
                 torch.mps.synchronize()
+            elif device.type == "cuda":
+                torch.cuda.synchronize()
             st["step_times"].append(round(time.perf_counter() - t, 3))
             st["step"] += 1
             st["batch_pos"] += len(group)
@@ -414,7 +445,7 @@ def main() -> None:
                            stats=stats({"train_loss": round(tl, 4), "grad_norm": round(gnorm, 3)}))
                 log(f"step {st['step']} epoch {st['epoch']} train {tl:.4f} grad {gnorm:.3f} "
                     f"lr {sched.get_last_lr()[0]:.2e} {st['step_times'][-1]:.2f} s/step "
-                    f"mps {torch.mps.driver_allocated_memory() / 2**30 if device.type == 'mps' else 0:.1f} GB")
+                    f"{device.type} {gpu_gb(device):.1f} GB")
             if st["step"] % args.eval_every == 0 or st["step"] == args.steps:
                 run_validation()
             if st["step"] % args.sample_every == 0 or st["step"] == args.steps:
