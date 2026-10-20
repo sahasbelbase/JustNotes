@@ -12,3 +12,6 @@ dist/
 
 # Secrets
 .env
+
+# Built from lab/notes_bench/apple/main.swift on first use
+lab/notes_bench/apple/apple_fm

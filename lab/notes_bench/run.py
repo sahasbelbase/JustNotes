@@ -31,6 +31,9 @@ CANDIDATES = {
     "Gemma4-E4B": ("gemma-4-E4B-it-Q8_0.gguf", "Gemma 4 E4B instruct, Q8_0"),
     "Qwen3.5-9B": ("Qwen3.5-9B-Q4_K_M.gguf", "Qwen3.5-9B, Q4_K_M"),
 }
+# Apple's on-device model (lab/notes_bench/apple): no file, built into macOS 26+. Run on its own:
+#     PYTHONPATH=. .venv/bin/python lab/notes_bench/run.py worker Apple-FM chunked <meeting ids...>
+APPLE = "Apple-FM"
 APPROACHES = ("single", "chunked")
 # Left out on purpose, with the reason shown on the dashboard
 SKIP = {("v6.2-1.7B", "chunked"): "v6.2 gave no usable notes for 9 of 10 meetings in one call: it copies the transcript back "
@@ -72,7 +75,12 @@ def worker(model: str, approach: str, ids: list) -> None:
     folder = out_dir() / model / approach
     folder.mkdir(parents=True, exist_ok=True)
     started = time.time()
-    m = NotesModel(model_file(model), n_ctx=N_CTX)
+    if model == APPLE:
+        from lab.notes_bench.apple.model import AppleModel
+
+        m = AppleModel()
+    else:
+        m = NotesModel(model_file(model), n_ctx=N_CTX)
     for mid in ids:
         meeting = json.loads((meetings_dir() / f"{mid}.json").read_text(encoding="utf-8"))
         record = {"model": model, "approach": approach, "meeting": mid, "file": m.path.name, "n_ctx": N_CTX,
