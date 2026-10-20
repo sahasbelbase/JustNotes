@@ -42,8 +42,8 @@
 </head>
 <body>
 <main>
-  <h1>Which one sounds like you?</h1>
-  <div class="muted small">Each sentence comes in four versions. One of them is your own recording. Rate what you hear, and don't try to guess which is which. Use headphones if you can.</div>
+  <h1 id="title">Which one sounds like you?</h1>
+  <div class="muted small">Each sentence comes in <span id="howmany">four</span> versions. One of them is your own recording. Rate what you hear, and don't try to guess which is which. Use headphones if you can.</div>
   <div class="bar"><i id="progress" style="width:0%"></i></div>
   <div id="view" class="card"><p class="muted">Loading…</p></div>
 </main>
@@ -52,6 +52,9 @@ let data = null, at = 0, playing = null;
 const audio = new Audio();
 const $ = id => document.getElementById(id);
 const LANG = { ne: "Nepali", en: "English", mixed: "Mixed" };
+const ROUND = new URLSearchParams(location.search).get("round") || "";
+const Q = ROUND ? `?round=${encodeURIComponent(ROUND)}` : "";
+const WHO = { dad: "Dad", sister: "Sister" };
 const NAMES = { real: "Your own recording", omnivoice: "OmniVoice (untrained)", chatterbox_v3: "Chatterbox V3", piper_chitwan: "Piper (Nepali voice, not a copy of you)",
   omnivoice_ft_step150: "OmniVoice trained on you (step 150)", omnivoice_ft_step600: "OmniVoice trained on you (step 600)" };
 function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -62,7 +65,7 @@ audio.addEventListener("ended", () => { playing = null; render(); });
 function play(letter) {
   const item = data.items[at];
   if (playing === letter) { audio.pause(); playing = null; render(); return; }
-  audio.src = `/listen/audio/${item.id}/${letter}.wav`;
+  audio.src = `/listen/audio/${item.id}/${letter}.wav${Q}`;
   audio.play();
   playing = letter;
   render();
@@ -79,7 +82,7 @@ async function setRating(letter, key, value) {
   pending[item.id + letter] = r;
   render();
   if (r.like && r.clear) {
-    const res = await fetch("/api/listen", { method: "POST", body: JSON.stringify({ item: item.id, letter, like: r.like, clear: r.clear, wrong_words: !!r.wrong_words }) });
+    const res = await fetch(`/api/listen${Q}`, { method: "POST", body: JSON.stringify({ item: item.id, letter, like: r.like, clear: r.clear, wrong_words: !!r.wrong_words }) });
     if (res.ok) { data = await res.json(); delete pending[item.id + letter]; render(); }
   }
 }
@@ -92,11 +95,11 @@ function scale(letter, key, label, low, high) {
 }
 
 function render() {
-  const done = data.items.filter(i => Object.keys(i.ratings).length === 4).length;
+  const done = data.items.filter(i => Object.keys(i.ratings).length === data.letters.length).length;
   $("progress").style.width = `${100 * done / data.items.length}%`;
   if (at >= data.items.length) { renderEnd(); return; }
   const item = data.items[at];
-  const rows = "ABCD".split("").map(letter => {
+  const rows = data.letters.split("").map(letter => {
     const r = rating(letter), saved = item.ratings[letter] && !pending[item.id + letter];
     return `<div class="row">
       <button type="button" class="play ${playing === letter ? "on" : ""}" aria-label="Play ${letter}" onclick="play('${letter}')">${playing === letter ? "■" : letter}</button>
@@ -108,7 +111,7 @@ function render() {
       </div>
     </div>`;
   }).join("");
-  const complete = Object.keys(item.ratings).length === 4;
+  const complete = Object.keys(item.ratings).length === data.letters.length;
   $("view").innerHTML = `
     <div class="tag">${LANG[item.lang]} · sentence ${at + 1} of ${data.items.length}</div>
     <div class="text">${esc(item.text)}</div>
@@ -121,13 +124,13 @@ function render() {
 
 function renderEnd() {
   if (!data.finished) {
-    const left = data.items.findIndex(i => Object.keys(i.ratings).length < 4);
+    const left = data.items.findIndex(i => Object.keys(i.ratings).length < data.letters.length);
     $("view").innerHTML = `<p>Some clips aren't rated yet.</p><div class="nav"><button type="button" class="primary" onclick="at=${left};render()">Go to sentence ${left + 1}</button></div>`;
     return;
   }
   const rows = Object.entries(data.results).map(([s, r]) =>
     `<tr><td>${esc(NAMES[s] || s)}</td><td>${r.like}</td><td>${r.clear}</td><td>${r.rated_most_like_you} of ${r.sentences}</td><td>${r.wrong_words}</td></tr>`).join("");
-  const reveal = data.items.map(i => `<tr><td>${esc(i.text)}</td><td class="small">${"ABCD".split("").map(l => `${l}: ${esc(NAMES[i.names[l]] || i.names[l])} (${i.ratings[l].like}/${i.ratings[l].clear})`).join("<br>")}</td></tr>`).join("");
+  const reveal = data.items.map(i => `<tr><td>${esc(i.text)}</td><td class="small">${data.letters.split("").map(l => `${l}: ${esc(NAMES[i.names[l]] || i.names[l])} (${i.ratings[l].like}/${i.ratings[l].clear})`).join("<br>")}</td></tr>`).join("");
   $("view").innerHTML = `
     <h2 style="margin:0 0 4px;font-size:18px">Thank you. Here is what you heard.</h2>
     <p class="muted small">Averages from 1 to 5. If your own recording isn't on top, tell me: the ratings may need another look.</p>
@@ -139,9 +142,16 @@ function renderEnd() {
 
 function go(step) { audio.pause(); playing = null; at = Math.max(0, Math.min(data.items.length, at + step)); render(); window.scrollTo(0, 0); }
 
-fetch("/api/listen").then(r => r.json()).then(d => {
+fetch(`/api/listen${Q}`).then(r => r.json()).then(d => {
   data = d;
-  const first = d.items.findIndex(i => Object.keys(i.ratings).length < 4);
+  if (d.person) {
+    $("title").textContent = `${WHO[d.person] || d.person}: which one sounds like you?`;
+    document.title = `${WHO[d.person] || d.person}: Voice Listening Test`;
+    NAMES.omnivoice = "Copy from your 6 sentences (untrained)";
+    NAMES.omnivoice_ft_step150 = "Copy from your 6 sentences (model trained on Sahas)";
+  }
+  $("howmany").textContent = ["", "one", "two", "three", "four"][d.letters.length];
+  const first = d.items.findIndex(i => Object.keys(i.ratings).length < d.letters.length);
   at = first < 0 ? d.items.length : first;
   render();
 });

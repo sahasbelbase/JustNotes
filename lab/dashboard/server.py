@@ -55,12 +55,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(all_jobs())
         if url.path == "/api/voice":
             return self._send(voice())
+        rnd = parse_qs(url.query).get("round", [listen.DEFAULT_ROUND])[0]
+        if rnd not in listen.ROUNDS:
+            return self._send({"error": "unknown round"}, code=404)
         if url.path == "/api/listen":
-            return self._send(listen.state())
+            return self._send(listen.state(rnd))
         if m := re.fullmatch(r"/listen/audio/([\w-]+)/([ABCD])\.wav", url.path):
-            if m[1] not in listen.ITEMS:
+            if m[1] not in listen.ITEMS or m[2] not in listen.letters(rnd):
                 return self._send({"error": "not found"}, code=404)
-            return self._send(listen.clip_bytes(m[1], m[2]), "audio/wav")
+            return self._send(listen.clip_bytes(rnd, m[1], m[2]), "audio/wav")
         if url.path == "/listen":
             return self._send((HERE / "listen.html").read_bytes(), "text/html; charset=utf-8")
         if url.path == "/audio":  # training samples; only files inside the lab folder
@@ -72,15 +75,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send((HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
 
     def do_POST(self):
-        if urlparse(self.path).path != "/api/listen":
+        url = urlparse(self.path)
+        rnd = parse_qs(url.query).get("round", [listen.DEFAULT_ROUND])[0]
+        if url.path != "/api/listen" or rnd not in listen.ROUNDS:
             return self._send({"error": "unknown"}, code=404)
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         try:
-            listen.rate(body.get("item", ""), body.get("letter", ""), int(body.get("like", 0)), int(body.get("clear", 0)),
+            listen.rate(rnd, body.get("item", ""), body.get("letter", ""), int(body.get("like", 0)), int(body.get("clear", 0)),
                         bool(body.get("wrong_words")))
         except (ValueError, TypeError) as e:
             return self._send({"error": str(e)}, code=400)
-        return self._send(listen.state())
+        return self._send(listen.state(rnd))
 
     def log_message(self, *args):
         pass
