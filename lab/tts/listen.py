@@ -4,7 +4,7 @@ Each sentence comes in four versions in a shuffled order, labelled A to D: Sahas
 (a hidden check: if it doesn't come out on top, the ratings aren't telling us much) and three
 models. Every clip is played at the same loudness and the same sample rate (22.05 kHz, the lowest of
 the models), so neither a louder clip nor his 48 kHz recording's extra crispness gives anything away.
-Names stay hidden until every clip is rated. Ratings go to ~/Documents/JustNotes-lab/tts/bakeoff/listening.jsonl.
+Names stay hidden until every clip is rated. Ratings go to ~/Documents/JustNotes-lab/tts/bakeoff/listening-<ROUND>.jsonl.
 """
 
 from __future__ import annotations
@@ -25,7 +25,11 @@ from scipy.signal import resample_poly
 from lab.jobs import lab_dir
 from lab.voice.build_set import frames_db, load_wav
 
-SYSTEMS = ("real", "omnivoice", "chatterbox_v3", "piper_chitwan")
+# Round "ft1": the fine-tuned OmniVoice (best validation step 150, and the last step 600, which had
+# overfit by validation loss) against zero-shot OmniVoice. Round 1, the zero-shot bake-off with
+# chatterbox_v3 and piper_chitwan, is in listening.jsonl.
+ROUND = "ft1"
+SYSTEMS = ("real", "omnivoice", "omnivoice_ft_step150", "omnivoice_ft_step600")
 ITEMS = ["test-ne-01", "test-ne-03", "test-ne-05", "test-ne-08", "test-ne-10", "test-ne-13",
          "test-en-01", "test-en-04", "test-en-08", "test-mx-02", "test-mx-03", "test-mx-04"]
 TARGET_DB = -23.0
@@ -37,7 +41,7 @@ def base() -> Path:
 
 
 def ratings_file() -> Path:
-    return base() / "listening.jsonl"
+    return base() / f"listening-{ROUND}.jsonl"
 
 
 def sentences() -> dict:
@@ -48,7 +52,7 @@ def sentences() -> dict:
 def order(item: str) -> list:
     """The systems behind A to D for one sentence: shuffled, but the same every time the page loads."""
     systems = list(SYSTEMS)
-    random.Random(int(hashlib.sha1(item.encode()).hexdigest(), 16)).shuffle(systems)
+    random.Random(int(hashlib.sha1(f"{ROUND}:{item}".encode()).hexdigest(), 16)).shuffle(systems)  # new letters each round
     return systems
 
 

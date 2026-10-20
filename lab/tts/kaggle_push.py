@@ -6,6 +6,8 @@
     $PY lab/tts/kaggle_push.py run smoke --gpu NvidiaL4 -- --steps 600 --stop-after 40 ...
     $PY lab/tts/kaggle_push.py status
     $PY lab/tts/kaggle_push.py fetch smoke          # output -> ~/Documents/JustNotes-lab/kaggle/out/<run>
+    $PY lab/tts/kaggle_push.py audit                # measure public Nepali speech sets (CPU, kaggle_data_audit.py)
+    $PY lab/tts/kaggle_push.py status|fetch audit   # same, for the audit notebook
 
 Reads KAGGLE_API_TOKEN from the repo's .env. Both datasets and the notebook are private.
 Only the audio tokens of the TRAIN clips (dev split included) and the 3 reference clips go up: no test
@@ -28,6 +30,7 @@ USER = "sahasbelbase"
 VOICE_DS = f"{USER}/justnotes-voice-ft"
 CODE_DS = f"{USER}/justnotes-lab-code"
 KERNEL = f"{USER}/justnotes-omnivoice-ft"
+AUDIT_KERNEL = f"{USER}/justnotes-nepali-data-audit"
 CODE_FILES = ["lab/jobs.py", "lab/tts/common.py", "lab/tts/omnivoice_ft.py", "lab/tts/finetune_omnivoice.py"]
 KAGGLE = shutil.which("kaggle") or str(Path.home() / ".local" / "bin" / "kaggle")
 
@@ -105,6 +108,18 @@ def push_run(run: str, gpu: str, ft_args: list) -> None:
     (STAGE / "last_run.json").write_text(json.dumps({"run": run, "gpu": gpu, "args": args}))
 
 
+def push_audit() -> None:
+    out = STAGE / "audit-kernel"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    shutil.copy(REPO / "lab" / "tts" / "kaggle_data_audit.py", out / "kaggle_data_audit.py")
+    (out / "kernel-metadata.json").write_text(json.dumps({
+        "id": AUDIT_KERNEL, "title": "justnotes-nepali-data-audit", "code_file": "kaggle_data_audit.py",
+        "language": "python", "kernel_type": "script", "is_private": True, "enable_gpu": False,
+        "enable_internet": True, "dataset_sources": [], "competition_sources": [], "kernel_sources": []}, indent=1))
+    kaggle("kernels", "push", "-p", str(out))
+
+
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "data":
@@ -117,12 +132,14 @@ def main() -> None:
         head = rest[:rest.index("--")] if "--" in rest else rest
         gpu = head[head.index("--gpu") + 1] if "--gpu" in head else "NvidiaL4"
         push_run(head[0], gpu, ft_args)
+    elif cmd == "audit":
+        push_audit()
     elif cmd == "status":
-        kaggle("kernels", "status", KERNEL)
+        kaggle("kernels", "status", AUDIT_KERNEL if sys.argv[2:] == ["audit"] else KERNEL)
     elif cmd == "fetch":
         dest = STAGE / "out" / sys.argv[2]
         dest.mkdir(parents=True, exist_ok=True)
-        kaggle("kernels", "output", KERNEL, "-p", str(dest), "-o")
+        kaggle("kernels", "output", AUDIT_KERNEL if sys.argv[2] == "audit" else KERNEL, "-p", str(dest), "-o")
     else:
         raise SystemExit(__doc__)
 

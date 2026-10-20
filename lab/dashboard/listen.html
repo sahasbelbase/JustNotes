@@ -52,7 +52,8 @@ let data = null, at = 0, playing = null;
 const audio = new Audio();
 const $ = id => document.getElementById(id);
 const LANG = { ne: "Nepali", en: "English", mixed: "Mixed" };
-const NAMES = { real: "Your own recording", omnivoice: "OmniVoice", chatterbox_v3: "Chatterbox V3", piper_chitwan: "Piper (Nepali voice, not a copy of you)" };
+const NAMES = { real: "Your own recording", omnivoice: "OmniVoice (untrained)", chatterbox_v3: "Chatterbox V3", piper_chitwan: "Piper (Nepali voice, not a copy of you)",
+  omnivoice_ft_step150: "OmniVoice trained on you (step 150)", omnivoice_ft_step600: "OmniVoice trained on you (step 600)" };
 function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 const pending = {};
 
