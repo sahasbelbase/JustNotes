@@ -1,0 +1,18 @@
+{"id": "ne-057", "lang": "ne", "set": "enroll", "text": "हामीले यो समस्या पहिले नै देखेका थियौँ, तर ध्यान दिएनौँ।"}
+{"id": "ne-044", "lang": "ne", "set": "enroll", "text": "हजुरबुवा नब्बे वर्ष पुग्नुभयो, तर अझै पनि खेतमा काम गर्नुहुन्छ।"}
+{"id": "en-013", "lang": "en", "set": "enroll", "text": "Three things went well this sprint, and two things didn't."}
+{"id": "en-012", "lang": "en", "set": "enroll", "text": "I'm not sure that's the right approach, but let's try it for a week."}
+{"id": "mx-020", "lang": "mixed", "set": "enroll", "text": "Action item: Ram ले Monday सम्म documentation update गर्ने।"}
+{"id": "mx-005", "lang": "mixed", "set": "enroll", "text": "Client ले नयाँ requirement पठाएको छ, एक पटक हेर्नुस् न।"}
+{"id": "test-ne-01", "lang": "ne", "set": "test", "text": "गाउँको पुरानो पिपलको रुखमुनि बसेर बुढापाकाहरू गफ गर्छन्।"}
+{"id": "test-ne-03", "lang": "ne", "set": "test", "text": "हाम्रो टोलमा नयाँ पुस्तकालय खुलेको छ, के तपाईं त्यहाँ जानुभएको छ?"}
+{"id": "test-ne-05", "lang": "ne", "set": "test", "text": "भान्सामा दूध उम्लिएर पोखियो।"}
+{"id": "test-ne-08", "lang": "ne", "set": "test", "text": "अर्को बैठकमा सबैले आ-आफ्नो प्रगति विवरण ल्याउनुहोला।"}
+{"id": "test-ne-10", "lang": "ne", "set": "test", "text": "मोबाइलको ब्याट्री दस प्रतिशत मात्र बाँकी छ।"}
+{"id": "test-ne-13", "lang": "ne", "set": "test", "text": "वसन्त ऋतुमा डाँडाभरि लालीगुराँस फुल्छ।"}
+{"id": "test-en-01", "lang": "en", "set": "test", "text": "The meeting ran late because nobody could agree on the schedule."}
+{"id": "test-en-04", "lang": "en", "set": "test", "text": "The river was so cold that we couldn't stay in it for long."}
+{"id": "test-en-08", "lang": "en", "set": "test", "text": "Please call the bank and ask why the payment was rejected."}
+{"id": "test-mx-02", "lang": "mixed", "set": "test", "text": "यो issue लाई high priority मा राख्नुस्।"}
+{"id": "test-mx-03", "lang": "mixed", "set": "test", "text": "मैले spreadsheet share गरेको छु, comment गर्नुस् है।"}
+{"id": "test-mx-04", "lang": "mixed", "set": "test", "text": "Launch date फेरि postpone भयो भने client खुसी हुँदैन।"}

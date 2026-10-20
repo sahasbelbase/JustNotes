@@ -1,6 +1,8 @@
 """Record voice clips for text-to-speech: http://127.0.0.1:8766 (reachable from this Mac only).
 
-    PYTHONPATH=. .venv/bin/python lab/recorder/server.py [sentences.jsonl]
+    PYTHONPATH=. .venv/bin/python lab/recorder/server.py [sentences.jsonl [port [label]]]
+
+A label (e.g. "Boy") is shown at the top of the page, so two people can record on two ports at once.
 
 Takes are saved at the microphone's own rate (48 kHz on a Mac) as 24-bit WAV, never resampled,
 in ~/Documents/JustNotes-lab/voice/<list name>/ (or $JUSTNOTES_LAB/voice/...). Each take is checked right away: level, room
@@ -33,6 +35,7 @@ from just_notes.text.scoring import MISSED, OK, WordMark, devanagari_key, has_la
 HERE = Path(__file__).parent
 PORT = 8766
 SENTENCES = OUT = TAKES = LOG = Path()
+LABEL = ""
 
 
 def configure(sentences_file: Path) -> None:
@@ -271,7 +274,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/take/([\w.-]+\.wav)", self.path):
             path = TAKES / m[1]
             return self._send(path.read_bytes(), "audio/wav") if path.exists() else self._send({}, code=404)
-        return self._send((HERE / "record.html").read_bytes(), "text/html; charset=utf-8")
+        page = (HERE / "record.html").read_text(encoding="utf-8")
+        if LABEL:
+            page = page.replace("<title>Voice Recording", f"<title>{LABEL}: Voice Recording")
+            page = page.replace("<h1>Read each sentence aloud", f"<h1>{LABEL}: read each sentence aloud")
+        return self._send(page.encode(), "text/html; charset=utf-8")
 
     def do_POST(self):
         from urllib.parse import parse_qs, urlparse
@@ -320,6 +327,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     configure(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "sentences_step1.jsonl")
+    PORT = int(sys.argv[2]) if len(sys.argv) > 2 else PORT
+    LABEL = sys.argv[3] if len(sys.argv) > 3 else ""
     threading.Thread(target=load_engines, daemon=True).start()
     print(f"Recorder: http://127.0.0.1:{PORT}  (takes go to {OUT})", flush=True)
     http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
