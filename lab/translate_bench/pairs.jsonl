@@ -1,0 +1,80 @@
+{"id": "p01-pos", "lang": "ne", "neg": false, "text": "राम सोमबारसम्म रिपोर्ट पठाउनुहुन्छ।", "facts": ["ram", "monday", "report"]}
+{"id": "p01-neg", "lang": "ne", "neg": true, "text": "राम सोमबारसम्म रिपोर्ट पठाउनुहुन्न।", "facts": ["ram", "monday", "report"]}
+{"id": "p02-pos", "lang": "ne", "neg": false, "text": "उहाँले बजेट माग्नुभएको छ।", "facts": ["budget"]}
+{"id": "p02-neg", "lang": "ne", "neg": true, "text": "उहाँले बजेट माग्नुभएको छैन।", "facts": ["budget"]}
+{"id": "p03-pos", "lang": "ne", "neg": false, "text": "हामी भोलि बैठक गर्छौँ।", "facts": ["tomorrow", "meet"]}
+{"id": "p03-neg", "lang": "ne", "neg": true, "text": "हामी भोलि बैठक गर्दैनौँ।", "facts": ["tomorrow", "meet"]}
+{"id": "p04-pos", "lang": "ne", "neg": false, "text": "सीताले पाँच वटा फाइल पठाइन्।", "facts": ["sita", "five|5", "file"]}
+{"id": "p04-neg", "lang": "ne", "neg": true, "text": "सीताले पाँच वटा फाइल पठाइनन्।", "facts": ["sita", "five|5", "file"]}
+{"id": "p05-pos", "lang": "ne", "neg": false, "text": "यो काम शुक्रबारसम्म सकिन्छ।", "facts": ["friday"]}
+{"id": "p05-neg", "lang": "ne", "neg": true, "text": "यो काम शुक्रबारसम्म सकिँदैन।", "facts": ["friday"]}
+{"id": "p06-pos", "lang": "ne", "neg": false, "text": "ग्राहकले मूल्य स्वीकार गर्नुभयो।", "facts": ["price", "client|customer"]}
+{"id": "p06-neg", "lang": "ne", "neg": true, "text": "ग्राहकले मूल्य स्वीकार गर्नुभएन।", "facts": ["price", "client|customer"]}
+{"id": "p07-pos", "lang": "ne", "neg": false, "text": "मलाई यो योजना मन पर्यो।", "facts": ["plan"]}
+{"id": "p07-neg", "lang": "ne", "neg": true, "text": "मलाई यो योजना मन परेन।", "facts": ["plan"]}
+{"id": "p08-pos", "lang": "ne", "neg": false, "text": "हरिले बिहान दस बजे फोन गर्नुभयो।", "facts": ["hari", "ten|10", "call|phone"]}
+{"id": "p08-neg", "lang": "ne", "neg": true, "text": "हरिले बिहान दस बजे फोन गर्नुभएन।", "facts": ["hari", "ten|10", "call|phone"]}
+{"id": "p09-pos", "lang": "ne", "neg": false, "text": "सर्भर अहिले चलिरहेको छ।", "facts": ["server"]}
+{"id": "p09-neg", "lang": "ne", "neg": true, "text": "सर्भर अहिले चलिरहेको छैन।", "facts": ["server"]}
+{"id": "p10-pos", "lang": "ne", "neg": false, "text": "तिमीले यो कुरा म्यानेजरलाई भन्नू।", "facts": ["manager"]}
+{"id": "p10-neg", "lang": "ne", "neg": true, "text": "तिमीले यो कुरा म्यानेजरलाई नभन्नू।", "facts": ["manager"]}
+{"id": "p11-pos", "lang": "ne", "neg": false, "text": "उनीहरू अर्को हप्ता आउनेछन्।", "facts": ["next week"]}
+{"id": "p11-neg", "lang": "ne", "neg": true, "text": "उनीहरू अर्को हप्ता आउनेछैनन्।", "facts": ["next week"]}
+{"id": "p12-pos", "lang": "ne", "neg": false, "text": "हामीसँग पर्याप्त पैसा छ।", "facts": ["money|fund"]}
+{"id": "p12-neg", "lang": "ne", "neg": true, "text": "हामीसँग पर्याप्त पैसा छैन।", "facts": ["money|fund"]}
+{"id": "p13-pos", "lang": "ne", "neg": false, "text": "डिजाइन टिमले नयाँ लोगो बनायो।", "facts": ["design", "logo"]}
+{"id": "p13-neg", "lang": "ne", "neg": true, "text": "डिजाइन टिमले नयाँ लोगो बनाएन।", "facts": ["design", "logo"]}
+{"id": "p14-pos", "lang": "ne", "neg": false, "text": "यो समस्या पहिले पनि भएको थियो।", "facts": ["problem|issue"]}
+{"id": "p14-neg", "lang": "ne", "neg": true, "text": "यो समस्या पहिले कहिल्यै भएको थिएन।", "facts": ["problem|issue"]}
+{"id": "p15-pos", "lang": "ne", "neg": false, "text": "बैंकले ऋण दिन मान्यो।", "facts": ["bank", "loan"]}
+{"id": "p15-neg", "lang": "ne", "neg": true, "text": "बैंकले ऋण दिन मानेन।", "facts": ["bank", "loan"]}
+{"id": "p16-pos", "lang": "ne", "neg": false, "text": "गीताले परीक्षा पास गरिन्।", "facts": ["gita|geeta", "exam|test"]}
+{"id": "p16-neg", "lang": "ne", "neg": true, "text": "गीताले परीक्षा पास गरिनन्।", "facts": ["gita|geeta", "exam|test"]}
+{"id": "p17-pos", "lang": "ne", "neg": false, "text": "हामीले मंगलबारको डेडलाइन भेट्यौँ।", "facts": ["tuesday", "deadline"]}
+{"id": "p17-neg", "lang": "ne", "neg": true, "text": "हामीले मंगलबारको डेडलाइन भेटेनौँ।", "facts": ["tuesday", "deadline"]}
+{"id": "p18-pos", "lang": "ne", "neg": false, "text": "उहाँ बैठकमा उपस्थित हुनुहुन्थ्यो।", "facts": ["meeting"]}
+{"id": "p18-neg", "lang": "ne", "neg": true, "text": "उहाँ बैठकमा उपस्थित हुनुहुन्नथ्यो।", "facts": ["meeting"]}
+{"id": "p19-pos", "lang": "ne", "neg": false, "text": "यो कोड टेस्ट पास हुन्छ।", "facts": ["code", "test"]}
+{"id": "p19-neg", "lang": "ne", "neg": true, "text": "यो कोड टेस्ट पास हुँदैन।", "facts": ["code", "test"]}
+{"id": "p20-pos", "lang": "ne", "neg": false, "text": "उनले तीन सय रुपैयाँ तिरिन्।", "facts": ["three hundred|300", "rupee|rs"]}
+{"id": "p20-neg", "lang": "ne", "neg": true, "text": "उनले तीन सय रुपैयाँ तिरिनन्।", "facts": ["three hundred|300", "rupee|rs"]}
+{"id": "p21-pos", "lang": "ne", "neg": false, "text": "सबैले यो निर्णयमा सहमति जनाए।", "facts": ["decision"]}
+{"id": "p21-neg", "lang": "ne", "neg": true, "text": "कसैले पनि यो निर्णयमा सहमति जनाएनन्।", "facts": ["decision"]}
+{"id": "p22-pos", "lang": "ne", "neg": false, "text": "म आज अफिस जान्छु।", "facts": ["today", "office"]}
+{"id": "p22-neg", "lang": "ne", "neg": true, "text": "म आज अफिस जान्नँ।", "facts": ["today", "office"]}
+{"id": "p23-pos", "lang": "ne", "neg": false, "text": "उसले इमेलको जवाफ दियो।", "facts": ["email|e-mail|mail"]}
+{"id": "p23-neg", "lang": "ne", "neg": true, "text": "उसले इमेलको जवाफ दिएन।", "facts": ["email|e-mail|mail"]}
+{"id": "p24-pos", "lang": "ne", "neg": false, "text": "कम्पनीले नयाँ कर्मचारी राख्छ।", "facts": ["compan", "employee|staff|hire|worker"]}
+{"id": "p24-neg", "lang": "ne", "neg": true, "text": "कम्पनीले नयाँ कर्मचारी राख्दैन।", "facts": ["compan", "employee|staff|hire|worker"]}
+{"id": "p25-pos", "lang": "ne", "neg": false, "text": "डाक्टरले औषधि खान भन्नुभयो।", "facts": ["doctor", "medicine|medication"]}
+{"id": "p25-neg", "lang": "ne", "neg": true, "text": "डाक्टरले औषधि नखान भन्नुभयो।", "facts": ["doctor", "medicine|medication"]}
+{"id": "p26-pos", "lang": "ne", "neg": false, "text": "पाहुनाहरू साँझ छ बजे आइपुगे।", "facts": ["guest", "six|6"]}
+{"id": "p26-neg", "lang": "ne", "neg": true, "text": "पाहुनाहरू साँझ छ बजे आइपुगेनन्।", "facts": ["guest", "six|6"]}
+{"id": "p27-pos", "lang": "ne", "neg": false, "text": "म उसलाई चिन्छु।", "facts": ["know"]}
+{"id": "p27-neg", "lang": "ne", "neg": true, "text": "म उसलाई चिन्दिनँ।", "facts": ["know"]}
+{"id": "p28-pos", "lang": "ne", "neg": false, "text": "बोर्डले यो प्रस्ताव पास गर्यो।", "facts": ["board", "proposal"]}
+{"id": "p28-neg", "lang": "ne", "neg": true, "text": "बोर्डले यो प्रस्ताव पास गरेन।", "facts": ["board", "proposal"]}
+{"id": "p29-pos", "lang": "ne", "neg": false, "text": "बच्चाहरूले खाना खाए।", "facts": ["child|kid", "food|ate|eat|meal"]}
+{"id": "p29-neg", "lang": "ne", "neg": true, "text": "बच्चाहरूले खाना खाएनन्।", "facts": ["child|kid", "food|ate|eat|meal"]}
+{"id": "p30-pos", "lang": "ne", "neg": false, "text": "उहाँले मलाई पाँच हजार रुपैयाँ दिनुभयो।", "facts": ["five thousand|5,000|5000", "rupee|rs"]}
+{"id": "p30-neg", "lang": "ne", "neg": true, "text": "उहाँले मलाई पाँच हजार रुपैयाँ दिनुभएन।", "facts": ["five thousand|5,000|5000", "rupee|rs"]}
+{"id": "p31-pos", "lang": "mixed", "neg": false, "text": "Ram ले Monday सम्म documentation update गर्छ।", "facts": ["ram", "monday", "document"]}
+{"id": "p31-neg", "lang": "mixed", "neg": true, "text": "Ram ले Monday सम्म documentation update गर्दैन।", "facts": ["ram", "monday", "document"]}
+{"id": "p32-pos", "lang": "mixed", "neg": false, "text": "Client ले final design approve गर्नुभयो।", "facts": ["client", "design"]}
+{"id": "p32-neg", "lang": "mixed", "neg": true, "text": "Client ले final design approve गर्नुभएन।", "facts": ["client", "design"]}
+{"id": "p33-pos", "lang": "mixed", "neg": false, "text": "हामीले bug fix गरिसक्यौँ।", "facts": ["bug"]}
+{"id": "p33-neg", "lang": "mixed", "neg": true, "text": "हामीले bug fix गरेका छैनौँ।", "facts": ["bug"]}
+{"id": "p34-pos", "lang": "mixed", "neg": false, "text": "Meeting भोलि दुई बजे हुन्छ।", "facts": ["meeting", "tomorrow", "two|2"]}
+{"id": "p34-neg", "lang": "mixed", "neg": true, "text": "Meeting भोलि दुई बजे हुँदैन।", "facts": ["meeting", "tomorrow", "two|2"]}
+{"id": "p35-pos", "lang": "mixed", "neg": false, "text": "उहाँले payment पठाउनुभएको छ।", "facts": ["payment"]}
+{"id": "p35-neg", "lang": "mixed", "neg": true, "text": "उहाँले payment पठाउनुभएको छैन।", "facts": ["payment"]}
+{"id": "p36-pos", "lang": "mixed", "neg": false, "text": "Deploy आज राति गर्ने।", "facts": ["deploy", "tonight|night"]}
+{"id": "p36-neg", "lang": "mixed", "neg": true, "text": "Deploy आज राति नगर्ने।", "facts": ["deploy", "tonight|night"]}
+{"id": "p37-pos", "lang": "mixed", "neg": false, "text": "Sprint मा सबै task complete भए।", "facts": ["sprint", "task"]}
+{"id": "p37-neg", "lang": "mixed", "neg": true, "text": "Sprint मा सबै task complete भएनन्।", "facts": ["sprint", "task"]}
+{"id": "p38-pos", "lang": "mixed", "neg": false, "text": "Laptop चार्ज भइरहेको छ।", "facts": ["laptop", "charg"]}
+{"id": "p38-neg", "lang": "mixed", "neg": true, "text": "Laptop चार्ज भइरहेको छैन।", "facts": ["laptop", "charg"]}
+{"id": "p39-pos", "lang": "mixed", "neg": false, "text": "Team ले Friday को release रोक्यो।", "facts": ["friday", "release"]}
+{"id": "p39-neg", "lang": "mixed", "neg": true, "text": "Team ले Friday को release रोकेन।", "facts": ["friday", "release"]}
+{"id": "p40-pos", "lang": "mixed", "neg": false, "text": "मैले password change गरेँ।", "facts": ["password"]}
+{"id": "p40-neg", "lang": "mixed", "neg": true, "text": "मैले password change गरिनँ।", "facts": ["password"]}

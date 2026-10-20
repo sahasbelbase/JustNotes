@@ -29,6 +29,8 @@ OUT = Path("/kaggle/working")
 TMP = Path("/tmp/audit")
 SLR = "https://openslr.trmal.net/resources"
 FLEURS = "https://huggingface.co/datasets/google/fleurs/resolve/main/data/ne_np"
+SETS = ("fleurs",)  # which to measure this run (slr43 + slr54 measured in version 1)
+csv.field_size_limit(1 << 30)  # FLEURS rows have long phoneme fields
 
 
 def fetch(url: str) -> Path:
@@ -89,7 +91,8 @@ def slr43() -> dict:
 def fleurs() -> dict:
     out = {}
     for split in ("train", "dev", "test"):
-        rows = list(csv.reader(open(fetch(f"{FLEURS}/{split}.tsv"), encoding="utf-8"), delimiter="\t"))
+        rows = list(csv.reader(open(fetch(f"{FLEURS}/{split}.tsv"), encoding="utf-8"), delimiter="\t",
+                               quoting=csv.QUOTE_NONE))
         gender = {r[1]: r[6] for r in rows if len(r) > 6}
         sentences = len({r[0] for r in rows})
         tar = tarfile.open(fetch(f"{FLEURS}/audio/{split}.tar.gz"))
@@ -112,7 +115,8 @@ def fleurs() -> dict:
 
 
 def slr54() -> dict:
-    rows = list(csv.reader(open(fetch(f"{SLR}/54/utt_spk_text.tsv"), encoding="utf-8"), delimiter="\t"))
+    rows = list(csv.reader(open(fetch(f"{SLR}/54/utt_spk_text.tsv"), encoding="utf-8"), delimiter="\t",
+                           quoting=csv.QUOTE_NONE))
     per_spk = Counter(r[1] for r in rows)
     z = zipfile.ZipFile(fetch(f"{SLR}/54/asr_nepali_0.zip"))
     names = [n for n in z.namelist() if n.endswith((".flac", ".wav"))]
@@ -128,7 +132,7 @@ def slr54() -> dict:
 
 def main():
     res = {}
-    for name, fn in (("slr43", slr43), ("fleurs", fleurs), ("slr54", slr54)):
+    for name, fn in [(n, f) for n, f in (("slr43", slr43), ("fleurs", fleurs), ("slr54", slr54)) if n in SETS]:
         try:
             res[name] = fn()
         except Exception as e:  # one broken source should not lose the others
