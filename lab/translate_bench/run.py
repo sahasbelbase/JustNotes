@@ -11,6 +11,8 @@ Per sentence:
 - facts kept: every fact pattern is in the English
 - check would flag: the rule-based check (Nepali says "not" per negation.nepali_cues, English doesn't, or
   the other way round) would warn. Measures whether that check catches the flips that happen.
+- kept as said: the app's own check (LocalModel.run retries, then keeps the Nepali) gave up on it. These are
+  counted apart, not as flips: the note shows the words as said, not a wrong meaning.
 Output: <out>/<model>.json with every translation, so the misses can be read.
 """
 
@@ -72,21 +74,23 @@ def main() -> None:
         en_not = bool(english_cues(english))
         ne_not = bool(nepali_cues(r["text"]))
         missing = [f for f in r["facts"] if not re.search(f, english, re.IGNORECASE)]
-        res = {**r, "english": english, "ok": ok, "msg": msg, "secs": round(secs, 2),
-               "polarity_kept": en_not == r["neg"], "facts_missing": missing,
+        kept = not ok and english == r["text"]
+        res = {**r, "english": english, "ok": ok, "msg": msg, "secs": round(secs, 2), "kept_as_said": kept,
+               "polarity_kept": kept or en_not == r["neg"], "facts_missing": missing,
                "check_flags": ne_not != en_not, "english_cues": english_cues(english)}
         results.append(res)
-        mark = "ok  " if res["polarity_kept"] and not missing else "MISS"
+        mark = "KEPT" if kept else "ok  " if res["polarity_kept"] and not missing else "MISS"
         print(f"{mark} {r['id']} {r['text']}  ->  {english}" + (f"  [missing {missing}]" if missing else ""), flush=True)
 
     flips = [x for x in results if not x["polarity_kept"]]
     summary = {
         "model": a.model, "sentences": len(results), "seconds": round(time.perf_counter() - t0, 1),
         "polarity_kept": sum(x["polarity_kept"] for x in results),
+        "kept_as_said": sum(x["kept_as_said"] for x in results),
         "lost_not": sum(1 for x in flips if x["neg"]), "added_not": sum(1 for x in flips if not x["neg"]),
-        "facts_all_kept": sum(not x["facts_missing"] for x in results),
+        "facts_all_kept": sum(not x["facts_missing"] for x in results if not x["kept_as_said"]),
         "flips_flagged_by_check": sum(x["check_flags"] for x in flips),
-        "false_alarms": sum(x["check_flags"] for x in results if x["polarity_kept"]),
+        "false_alarms": sum(x["check_flags"] for x in results if x["polarity_kept"] and not x["kept_as_said"]),
         "by_lang": {lang: {"n": sum(x["lang"] == lang for x in results),
                            "polarity_kept": sum(x["polarity_kept"] for x in results if x["lang"] == lang)}
                     for lang in sorted({x["lang"] for x in results})},
