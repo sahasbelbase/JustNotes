@@ -36,6 +36,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default=MODEL_FILE, help="a gguf in the local-ai models folder")
     p.add_argument("--out", default=str(lab_dir() / "translate_bench"))
+    p.add_argument("--chat", action="store_true",
+                   help="use the model's own chat template (llama.cpp chat completion) instead of the Qwen prompt "
+                        "LocalModel builds, for non-Qwen models such as Gemma")
     a = p.parse_args()
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -47,6 +50,19 @@ def main() -> None:
     if a.model != MODEL_FILE:  # LocalModel loads MODEL_FILE (and checks its size) from the folder it is given
         lm.MODEL_FILE, lm.MODEL_SIZE = a.model, (home / "local-ai" / a.model).stat().st_size
     model = LocalModel(home)
+    if a.chat:
+        from llama_cpp import Llama
+
+        llm = Llama(str(home / "local-ai" / a.model), n_ctx=2048, n_gpu_layers=-1, verbose=False)
+
+        class Chat:
+            def run(self, task, text):
+                out = llm.create_chat_completion(
+                    [{"role": "system", "content": lm.SYSTEM[task]}, {"role": "user", "content": text}],
+                    temperature=0.0, max_tokens=256)
+                return out["choices"][0]["message"]["content"].strip(), True, ""
+
+        model = Chat()
     results = []
     t0 = time.perf_counter()
     for r in rows:
