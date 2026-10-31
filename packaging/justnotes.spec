@@ -12,7 +12,11 @@ block_cipher = None
 project_root = Path.cwd()
 app_icon = str(project_root / "build" / "AppIcon.icns")
 
-datas = [(str(project_root / "just_notes" / "app" / "assets"), "just_notes/app/assets")]
+datas = [
+    (str(project_root / "just_notes" / "app" / "assets"), "just_notes/app/assets"),
+    (str(project_root / "just_notes" / "notes" / "apple_fm.swift"), "just_notes/notes"),
+    (str(project_root / "just_notes" / "audio" / "call_audio.swift"), "just_notes/audio"),
+]
 datas += collect_data_files("faster_whisper")  # English when Apple speech isn't allowed
 
 hidden_imports = [
