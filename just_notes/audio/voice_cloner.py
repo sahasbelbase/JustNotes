@@ -1,16 +1,23 @@
-"""On-device Zero-Shot Voice Cloning engine (OmniVoice).
+"""Voice Cloning engine for Just Notes.
 
-Uses the 3 enrolled reference takes (English, Nepali, mixed) to generate speech
-in the user's exact voice on Apple Silicon GPU (Metal / MPS) without cloud dependencies.
+Supports two backends:
+1. Remote Kaggle / Cloud GPU server (0 MB disk space on Mac, fast GPU inference).
+2. Local OmniVoice engine (Apple Silicon MPS / CPU) if weights are downloaded.
 """
 
 from __future__ import annotations
 
+import base64
+import io
+import json
 import os
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 import numpy as np
 
@@ -21,15 +28,175 @@ MODEL_NAME = "omnivoice"
 HF_REPO = "k2-fsa/OmniVoice"
 APPROX_SIZE_GB = 3.3
 
+DEFAULT_REF_TEXTS = {
+    "en": "The quick brown fox jumps over the lazy dog, and I am testing my microphone.",
+    "ne": "म सहस हुँ, यो मेरो आवाज हो र म Just Notes चलाउँदै छु।",
+    "mixed": "Tomorrow's meeting is at ten, so please मलाई report पठाइदिनुहोस्।",
+}
+
+
+def normalize_server_url(url: str) -> str:
+    """Ensure URL has scheme and strip trailing slashes."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if not url.startswith("http://") and not url.startswith("https://"):
+        url = "https://" + url
+    return url.rstrip("/")
+
+
+def test_remote_server(server_url: str, timeout: float = 6.0) -> Tuple[bool, str]:
+    """Test if the Kaggle / Cloud GPU OmniVoice server is online."""
+    norm_url = normalize_server_url(server_url)
+    if not norm_url:
+        return False, "Server URL is empty"
+
+    health_url = f"{norm_url}/health"
+    try:
+        req = urllib.request.Request(
+            health_url,
+            headers={"User-Agent": "JustNotes/1.0", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                try:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    device = payload.get("device") or payload.get("gpu_name") or "Ready"
+                    return True, f"Online ({device})"
+                except Exception:
+                    return True, "Online"
+            return False, f"Server returned HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP Error {e.code}"
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", str(e))
+        return False, f"Connection failed: {reason}"
+    except Exception as e:
+        return False, f"Error: {e}"
+
+
+def generate_remote(
+    server_url: str,
+    text: str,
+    lang: str = "en",
+    profile: Optional[VoiceProfile] = None,
+    timeout: float = 90.0,
+) -> Tuple[Optional[np.ndarray], Optional[str]]:
+    """
+    Send text and enrolled reference audio to the Kaggle / Cloud GPU server.
+    Returns (audio_float32, error_message).
+    """
+    norm_url = normalize_server_url(server_url)
+    if not norm_url:
+        return None, "Kaggle server URL is not configured"
+
+    profile = profile or VoiceProfile.load()
+    if not profile or not profile.clips:
+        return None, "Voice profile is not enrolled yet. Please enroll your voice first."
+
+    # Pick best reference take based on language
+    ref_pid = "mixed"
+    if lang == "ne":
+        ref_pid = "ne" if "ne" in profile.clips else "mixed"
+    elif lang == "en":
+        ref_pid = "en" if "en" in profile.clips else "mixed"
+
+    ref_path = profile.clip_path(ref_pid)
+    if not ref_path or not ref_path.exists():
+        # Fallback to any available clip
+        for pid in ("mixed", "en", "ne"):
+            p = profile.clip_path(pid)
+            if p and p.exists():
+                ref_path = p
+                ref_pid = pid
+                break
+
+    if not ref_path or not ref_path.exists():
+        return None, "Could not find reference voice take on this Mac."
+
+    try:
+        ref_wav_bytes = ref_path.read_bytes()
+    except Exception as e:
+        return None, f"Failed to read reference audio: {e}"
+
+    ref_text = DEFAULT_REF_TEXTS.get(ref_pid, DEFAULT_REF_TEXTS["en"])
+
+    payload_data = {
+        "text": text,
+        "language": lang,
+        "ref_audio_b64": base64.b64encode(ref_wav_bytes).decode("ascii"),
+        "ref_text": ref_text,
+    }
+    post_data = json.dumps(payload_data).encode("utf-8")
+
+    clone_url = f"{norm_url}/clone_voice"
+    req = urllib.request.Request(
+        clone_url,
+        data=post_data,
+        headers={
+            "User-Agent": "JustNotes/1.0",
+            "Content-Type": "application/json",
+            "Accept": "audio/wav, application/json",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            content_type = resp.headers.get("Content-Type", "")
+            raw_body = resp.read()
+
+            wav_bytes = None
+            if "audio" in content_type or raw_body.startswith(b"RIFF"):
+                wav_bytes = raw_body
+            else:
+                try:
+                    resp_json = json.loads(raw_body.decode("utf-8"))
+                    if "audio_b64" in resp_json:
+                        wav_bytes = base64.b64decode(resp_json["audio_b64"])
+                except Exception:
+                    pass
+
+            if not wav_bytes:
+                return None, "Server did not return valid audio data"
+
+            # Parse WAV bytes into float32 numpy array
+            import scipy.io.wavfile
+            sr, data = scipy.io.wavfile.read(io.BytesIO(wav_bytes))
+            if data.dtype == np.int16:
+                audio = data.astype(np.float32) / 32768.0
+            elif data.dtype == np.int32:
+                audio = data.astype(np.float32) / 2147483648.0
+            else:
+                audio = data.astype(np.float32)
+
+            # Mono
+            if audio.ndim > 1:
+                audio = np.mean(audio, axis=-1)
+
+            return audio, None
+
+    except urllib.error.HTTPError as e:
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")
+            err_json = json.loads(err_body)
+            detail = err_json.get("detail", err_body)
+        except Exception:
+            detail = str(e)
+        return None, f"Kaggle server error ({e.code}): {detail}"
+    except urllib.error.URLError as e:
+        return None, f"Network error connecting to Kaggle: {getattr(e, 'reason', str(e))}"
+    except Exception as e:
+        return None, f"Synthesis error: {e}"
+
+
+# ── Local On-Device Fallback (if weights exist) ───────────────────────────────
 
 def get_omnivoice_dir() -> Path:
     """Folder where the OmniVoice weights are stored on this Mac."""
-    # Check existing paths
     for base in [model_home(MODEL_NAME), app_data_dir() / "models"]:
         p = base / MODEL_NAME
         if p.exists() and (p / "model.safetensors").exists():
             return p
-    # Default location for new download
     return app_data_dir() / "models" / MODEL_NAME
 
 
@@ -54,12 +221,12 @@ def is_omnivoice_runtime_available() -> bool:
 
 
 def is_cloner_available() -> bool:
-    """True if both model weights and runtime dependencies are ready."""
+    """True if local model weights and runtime dependencies are ready."""
     return is_omnivoice_downloaded() and is_omnivoice_runtime_available()
 
 
 class VoiceCloner:
-    """Singleton runner for zero-shot voice cloning."""
+    """Local runner for zero-shot voice cloning (when downloaded on Mac)."""
 
     _instance: Optional["VoiceCloner"] = None
     _lock = threading.Lock()
@@ -85,9 +252,6 @@ class VoiceCloner:
         profile: Optional[VoiceProfile] = None,
         seed: int = 0,
     ) -> Optional[np.ndarray]:
-        """
-        Generate audio (24 kHz float32 in [-1.0, 1.0]) for `text` using the enrolled profile.
-        """
         if not self.is_ready():
             return None
 
@@ -95,7 +259,6 @@ class VoiceCloner:
         if not profile:
             return None
 
-        # Pick best reference take based on target language
         ref_pid = "mixed"
         if lang == "ne":
             ref_pid = "ne" if "ne" in profile.clips else "mixed"
@@ -106,12 +269,7 @@ class VoiceCloner:
         if not ref_path or not ref_path.exists():
             return None
 
-        ref_texts = {
-            "en": "The quick brown fox jumps over the lazy dog, and I am testing my microphone.",
-            "ne": "म सहस हुँ, यो मेरो आवाज हो र म Just Notes चलाउँदै छु।",
-            "mixed": "Tomorrow's meeting is at ten, so please मलाई report पठाइदिनुहोस्।",
-        }
-        ref_text = ref_texts.get(ref_pid, ref_texts["en"])
+        ref_text = DEFAULT_REF_TEXTS.get(ref_pid, DEFAULT_REF_TEXTS["en"])
 
         try:
             import torch
@@ -152,6 +310,5 @@ class VoiceCloner:
             return audio.astype(np.float32)
 
         except Exception as e:
-            print(f"[VoiceCloner] Generation error: {e}", file=sys.stderr)
+            print(f"[VoiceCloner] Local generation error: {e}", file=sys.stderr)
             return None
-

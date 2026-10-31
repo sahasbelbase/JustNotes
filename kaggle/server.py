@@ -1,0 +1,184 @@
+"""Just Notes Kaggle / Cloud GPU Voice Cloning Server.
+
+Runs OmniVoice on free Kaggle GPU (T4/P100) or any cloud GPU.
+Provides a zero-config Cloudflare HTTPS tunnel to connect with Just Notes.
+"""
+
+import base64
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import scipy.io.wavfile
+import torch
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+try:
+    from omnivoice import OmniVoice
+except ImportError:
+    print("OmniVoice not installed. Run: pip install omnivoice")
+    sys.exit(1)
+
+app = FastAPI(title="Just Notes Voice Cloning Server")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+DTYPE = torch.float16 if DEVICE == "cuda" else torch.float32
+
+print(f"--> Loading OmniVoice (k2-fsa/OmniVoice) on {DEVICE} ({DTYPE})...")
+model = OmniVoice.from_pretrained(
+    "k2-fsa/OmniVoice",
+    device_map=DEVICE,
+    dtype=DTYPE,
+)
+print(f"--> OmniVoice loaded successfully on {DEVICE}!")
+
+prompt_cache = {}
+
+LANG_MAP = {
+    "ne": "npi",
+    "mixed": "npi",
+    "npi": "npi",
+    "en": "en",
+}
+
+
+class CloneRequest(BaseModel):
+    text: str
+    language: str = "en"
+    ref_audio_b64: str
+    ref_text: str = ""
+
+
+@app.get("/")
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "service": "Just Notes Voice Cloning Server",
+        "model": "k2-fsa/OmniVoice",
+        "device": DEVICE,
+        "cuda_available": torch.cuda.is_available(),
+        "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU",
+    }
+
+
+@app.post("/clone_voice")
+def clone_voice(req: CloneRequest):
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text cannot be empty")
+
+    try:
+        ref_bytes = base64.b64decode(req.ref_audio_b64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 audio: {e}")
+
+    ref_hash = hash(ref_bytes)
+    if ref_hash in prompt_cache:
+        prompt = prompt_cache[ref_hash]
+    else:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp.write(ref_bytes)
+            tmp_path = tmp.name
+
+        try:
+            prompt = model.create_voice_clone_prompt(
+                ref_audio=tmp_path,
+                ref_text=req.ref_text or "Reference voice audio sample",
+            )
+            prompt_cache[ref_hash] = prompt
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
+    omni_lang = LANG_MAP.get(req.language, "en")
+
+    torch.manual_seed(0)
+    with torch.inference_mode():
+        audio = model.generate(
+            text=text,
+            language=omni_lang,
+            voice_clone_prompt=prompt,
+        )[0]
+
+    if DEVICE == "cuda":
+        torch.cuda.synchronize()
+
+    if hasattr(audio, "cpu"):
+        audio_np = audio.cpu().numpy()
+    else:
+        audio_np = np.array(audio)
+
+    # Normalize float32 audio in [-1.0, 1.0] to 16-bit PCM WAV at 24 kHz
+    audio_int16 = (np.clip(audio_np, -1.0, 1.0) * 32767).astype(np.int16)
+    buf = io.BytesIO()
+    scipy.io.wavfile.write(buf, 24000, audio_int16)
+    buf.seek(0)
+
+    return Response(content=buf.read(), media_type="audio/wav")
+
+
+def start_tunnel_and_server(port: int = 8000):
+    """Start cloudflared tunnel to expose HTTPS URL, then run uvicorn."""
+    cf_bin = "./cloudflared"
+    if not os.path.exists(cf_bin):
+        print("--> Downloading Cloudflare Tunnel binary...")
+        subprocess.run(
+            ["curl", "-sLo", "cloudflared", "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"],
+            check=True,
+        )
+        os.chmod("cloudflared", 0o755)
+
+    print("--> Starting Cloudflare tunnel...")
+    tunnel_proc = subprocess.Popen(
+        ["./cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+    public_url = None
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        line = tunnel_proc.stdout.readline()
+        if not line:
+            break
+        match = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
+        if match:
+            public_url = match.group(0)
+            break
+
+    if public_url:
+        print("\n" + "=" * 64)
+        print(f"🎉 YOUR JUST NOTES KAGGLE VOICE SERVER URL:")
+        print(f"👉  {public_url}")
+        print("Paste this URL into Just Notes -> My Voice -> Server URL!")
+        print("=" * 64 + "\n")
+    else:
+        print("Notice: Cloudflare tunnel URL not detected automatically.")
+
+    uvicorn.run(app, host="127.0.0.1", port=port)
+
+
+if __name__ == "__main__":
+    start_tunnel_and_server()
+

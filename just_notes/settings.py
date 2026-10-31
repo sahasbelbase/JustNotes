@@ -28,6 +28,8 @@ class Settings:
     open_at_login: bool = False
     names_and_words: str = ""  # spelled right in transcripts and notes
     cloud_ai: bool = False  # off: nothing leaves this Mac
+    voice_engine: str = "system"  # system | remote_cloned
+    voice_cloner_url: str = ""  # Kaggle or remote OmniVoice URL
 
     @classmethod
     def path(cls) -> Path:

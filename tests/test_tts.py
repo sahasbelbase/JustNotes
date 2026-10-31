@@ -135,3 +135,86 @@ def test_voice_page_tts_playground():
     assert vp._is_speaking_tts is False
     assert vp.tts_status.text() == "Stopped"
 
+
+def test_normalize_server_url():
+    from just_notes.audio.voice_cloner import normalize_server_url
+
+    assert normalize_server_url("") == ""
+    assert normalize_server_url("   ") == ""
+    assert normalize_server_url("demo.trycloudflare.com") == "https://demo.trycloudflare.com"
+    assert normalize_server_url("http://localhost:8000/") == "http://localhost:8000"
+    assert normalize_server_url("https://abc.ngrok-free.app///") == "https://abc.ngrok-free.app"
+
+
+def test_remote_server_mock(monkeypatch):
+    import io
+    from urllib.error import URLError
+    from just_notes.audio.voice_cloner import test_remote_server
+
+    class DummyResp:
+        status = 200
+        def read(self):
+            return b'{"status": "ok", "device": "cuda", "gpu_name": "Tesla T4"}'
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=6.0: DummyResp())
+    ok, msg = test_remote_server("https://test.trycloudflare.com")
+    assert ok is True
+    assert "cuda" in msg.lower() or "t4" in msg.lower()
+
+    # Test error
+    def _fail(req, timeout=6.0):
+        raise URLError("Connection refused")
+    monkeypatch.setattr("urllib.request.urlopen", _fail)
+    ok, msg = test_remote_server("https://test.trycloudflare.com")
+    assert ok is False
+    assert "Connection refused" in msg
+
+
+def test_generate_remote_mock(tmp_path, monkeypatch):
+    import io
+    import numpy as np
+    import scipy.io.wavfile
+    from just_notes.audio.voice_cloner import generate_remote
+    from just_notes.audio.voice_profile import VoiceProfile
+
+    # Create dummy profile with an enrolled take
+    dummy_wav = tmp_path / "en.wav"
+    silence = np.zeros(24000, dtype=np.int16)
+    scipy.io.wavfile.write(str(dummy_wav), 24000, silence)
+
+    prof = VoiceProfile(
+        name="Test",
+        updated="2026-10-31T00:00:00",
+        embedding=[0.0] * 512,
+        consistency=0.9,
+        threshold=0.6,
+        clips={"en": "en.wav"},
+    )
+    monkeypatch.setattr(prof, "clip_path", lambda pid: dummy_wav)
+
+    # Response with synthetic WAV
+    buf = io.BytesIO()
+    scipy.io.wavfile.write(buf, 24000, silence)
+    wav_bytes = buf.getvalue()
+
+    class DummyAudioResp:
+        status = 200
+        headers = {"Content-Type": "audio/wav"}
+        def read(self):
+            return wav_bytes
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=90.0: DummyAudioResp())
+    audio, err = generate_remote("https://test.trycloudflare.com", "Test speech", lang="en", profile=prof)
+    assert err is None
+    assert audio is not None
+    assert len(audio) == 24000
+
+

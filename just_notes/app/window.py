@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import pipeline
@@ -147,9 +147,14 @@ class TasksPage(QWidget):
 class VoicePage(QWidget):
     """My voice: enrollment, profile status, reference take playback, and Text to Speech playground."""
 
-    def __init__(self, recognizer_getter=None):
+    def __init__(self, recognizer_getter=None, settings=None):
         super().__init__()
         self.recognizer_getter = recognizer_getter
+        if settings is None:
+            from ..settings import Settings
+            self.settings = Settings.load()
+        else:
+            self.settings = settings
         self._playing_pid = None
         self._playing_btn = None
         self._is_speaking_tts = False
@@ -353,37 +358,61 @@ class VoicePage(QWidget):
         engine_row.setSpacing(12)
         engine_row.addWidget(label("Voice engine:", bold=True))
 
-        has_weights = is_omnivoice_downloaded()
+        cur_engine = getattr(self.settings, "voice_engine", "system") or "system"
+        if cur_engine not in ("system", "cloned"):
+            cur_engine = "system"
         self.engine_selector = Segmented(
-            [("system", "Apple Speech (Instant · 0 MB)"), ("cloned", "My Cloned Voice (OmniVoice)")],
-            "system",
+            [("system", "Apple Speech (Instant · 0 MB)"), ("cloned", "My Cloned Voice (Kaggle GPU)")],
+            cur_engine,
         )
         engine_row.addWidget(self.engine_selector)
         engine_row.addStretch()
         tts_card.box.addLayout(engine_row)
 
-        # Cloned voice info / download prompt container
+        # Kaggle GPU connection card
         self.cloner_info = Card("surfaceRaised")
         cloner_box = QVBoxLayout()
-        cloner_box.setSpacing(6)
-        cloner_head = QHBoxLayout()
-        if has_weights:
-            cloner_head.addWidget(dot("#10B981", 8))
-            cloner_head.addWidget(label("OmniVoice model ready on this Mac (runs locally on Apple Silicon GPU)", bold=True))
-        else:
-            cloner_head.addWidget(dot("#F59E0B", 8))
-            cloner_head.addWidget(label(f"OmniVoice Model (~{APPROX_SIZE_GB} GB) Not Downloaded", bold=True))
-        cloner_head.addStretch()
-        cloner_box.addLayout(cloner_head)
+        cloner_box.setSpacing(8)
 
-        if not has_weights:
-            cloner_box.addWidget(
-                label("To clone your actual voice from your 3 enrolled takes, Just Notes runs OmniVoice locally on your GPU. "
-                      "To keep the app installer under 150 MB, the model is kept separate. While not downloaded, Apple Speech is used.",
-                      "helpText", wrap=True)
-            )
-            dl_btn = button(f"Download Voice Model (~{APPROX_SIZE_GB} GB)", "primaryBtn", icon="download", on_click=self._download_model)
-            cloner_box.addWidget(dl_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        head_row = QHBoxLayout()
+        self.server_status_dot = dot("#9CA3AF", 8)
+        head_row.addWidget(self.server_status_dot)
+        head_row.addWidget(label("Kaggle Voice Server (GPU Cloned Voice)", bold=True))
+        head_row.addStretch()
+
+        help_btn = QPushButton("How to run on Kaggle")
+        help_btn.setObjectName("chipBtn")
+        help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        help_btn.setIcon(icons.icon("external", size=14))
+        help_btn.clicked.connect(self._show_kaggle_guide)
+        head_row.addWidget(help_btn)
+        cloner_box.addLayout(head_row)
+
+        cloner_box.addWidget(
+            label("Runs OmniVoice zero-shot cloning on a free Kaggle GPU. "
+                  "0 MB disk space used on this Mac, generates high-quality speech in your exact voice.",
+                  "helpText", wrap=True)
+        )
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(8)
+        url_row.addWidget(label("Server URL:", bold=True))
+        self.server_url_input = QLineEdit()
+        self.server_url_input.setPlaceholderText("https://xxxx.trycloudflare.com or https://xxxx.ngrok-free.app")
+        saved_url = getattr(self.settings, "voice_cloner_url", "")
+        self.server_url_input.setText(saved_url)
+        self.server_url_input.textChanged.connect(self._save_server_url)
+        url_row.addWidget(self.server_url_input, 1)
+
+        self.test_conn_btn = QPushButton("Test connection")
+        self.test_conn_btn.setObjectName("chipBtn")
+        self.test_conn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.test_conn_btn.clicked.connect(self._test_server_connection)
+        url_row.addWidget(self.test_conn_btn)
+        cloner_box.addLayout(url_row)
+
+        self.server_conn_lbl = label("Enter your Kaggle public tunnel URL above.", "helpText")
+        cloner_box.addWidget(self.server_conn_lbl)
 
         self.cloner_info.box.addLayout(cloner_box)
         tts_card.box.addWidget(self.cloner_info)
@@ -391,6 +420,8 @@ class VoicePage(QWidget):
 
         def _on_engine_change(key: str):
             self.cloner_info.setVisible(key == "cloned")
+            self.settings.voice_engine = key
+            self.settings.save()
         self.engine_selector.changed.connect(_on_engine_change)
 
         # Action buttons row
@@ -420,6 +451,99 @@ class VoicePage(QWidget):
 
         self.box.addStretch()
 
+    def _save_server_url(self, text: str) -> None:
+        self.settings.voice_cloner_url = text.strip()
+        self.settings.save()
+
+    def _test_server_connection(self) -> None:
+        url = self.server_url_input.text().strip() if hasattr(self, "server_url_input") else ""
+        if not url:
+            self.server_conn_lbl.setText("Please enter a URL first.")
+            self.server_status_dot.setStyleSheet("background: #EF4444; border-radius: 4px;")
+            return
+
+        self.test_conn_btn.setEnabled(False)
+        self.test_conn_btn.setText("Testing…")
+        self.server_conn_lbl.setText("Testing connection to Kaggle…")
+        self.server_status_dot.setStyleSheet("background: #F59E0B; border-radius: 4px;")
+
+        from ..audio.voice_cloner import test_remote_server
+
+        def _worker():
+            ok, msg = test_remote_server(url)
+
+            def _done():
+                self.test_conn_btn.setEnabled(True)
+                self.test_conn_btn.setText("Test connection")
+                if ok:
+                    self.server_conn_lbl.setText(f"Connected: {msg}")
+                    self.server_status_dot.setStyleSheet("background: #10B981; border-radius: 4px;")
+                else:
+                    self.server_conn_lbl.setText(f"Failed: {msg}")
+                    self.server_status_dot.setStyleSheet("background: #EF4444; border-radius: 4px;")
+
+            QTimer.singleShot(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_kaggle_guide(self) -> None:
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtWidgets import QDialog
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("How to run Kaggle GPU Voice Server")
+        dlg.setMinimumWidth(560)
+        box = QVBoxLayout(dlg)
+        box.setContentsMargins(24, 20, 24, 24)
+        box.setSpacing(14)
+
+        box.addWidget(label("Run OmniVoice on Free Kaggle GPU", size=16, bold=True))
+        box.addWidget(
+            label("Follow these 3 quick steps to get a free GPU endpoint with zero Mac disk usage:", "helpText", wrap=True)
+        )
+
+        steps = (
+            "1. Open <b>kaggle.com/code</b> and click <b>New Notebook</b>.<br>"
+            "2. Under <i>Notebook options</i> on the right, set <b>Accelerator</b> to <b>GPU T4 x2</b> and turn <b>Internet</b> to <b>On</b>.<br>"
+            "3. Upload or paste the server notebook, click <b>Run All</b>, and copy the printed <code>https://...trycloudflare.com</code> URL."
+        )
+        box.addWidget(label(steps, wrap=True))
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
+        kaggle_url_btn = button("Open Kaggle.com", "primaryBtn", icon="external", on_click=lambda: QDesktopServices.openUrl(QUrl("https://www.kaggle.com/code")))
+        btn_row.addWidget(kaggle_url_btn)
+
+        copy_code_btn = QPushButton("Copy Server Script")
+        copy_code_btn.setObjectName("chipBtn")
+        def _copy():
+            server_py = Path(__file__).resolve().parent.parent.parent / "kaggle" / "server.py"
+            if server_py.exists():
+                text = server_py.read_text(encoding="utf-8")
+                QGuiApplication.clipboard().setText(text)
+                copy_code_btn.setText("Copied!")
+                QTimer.singleShot(2000, lambda: copy_code_btn.setText("Copy Server Script"))
+        copy_code_btn.clicked.connect(_copy)
+        btn_row.addWidget(copy_code_btn)
+
+        open_folder_btn = QPushButton("Open kaggle/ Folder")
+        open_folder_btn.setObjectName("chipBtn")
+        def _open_folder():
+            folder = Path(__file__).resolve().parent.parent.parent / "kaggle"
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        open_folder_btn.clicked.connect(_open_folder)
+        btn_row.addWidget(open_folder_btn)
+
+        btn_row.addStretch()
+        box.addLayout(btn_row)
+
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(dlg.accept)
+        box.addWidget(close_btn, 0, Qt.AlignmentFlag.AlignRight)
+
+        dlg.exec()
+
     def _speak_text(self) -> None:
         text = self.tts_input.toPlainText().strip() if hasattr(self, "tts_input") else ""
         if not text:
@@ -435,38 +559,76 @@ class VoicePage(QWidget):
         engine_mode = self.engine_selector.current if hasattr(self, "engine_selector") else "system"
 
         if engine_mode == "cloned":
-            from ..audio.voice_cloner import is_cloner_available, VoiceCloner
             from ..audio.voice_profile import VoiceProfile
-            if is_cloner_available():
-                self.tts_status.setText("Synthesizing in your voice on GPU…")
-                self.tts_play_btn.setEnabled(False)
-                profile = VoiceProfile.load()
+            profile = VoiceProfile.load()
+            if not profile or not profile.clips:
+                self.tts_status.setText("Please enroll your voice above first.")
+                QMessageBox.information(
+                    self,
+                    "Voice Not Enrolled",
+                    "Please enroll your voice first using the 3 short reference phrases above. "
+                    "Just Notes needs your voice sample to clone your voice.",
+                )
+                return
 
-                def _cloner_worker():
-                    cloner = VoiceCloner.get()
-                    audio = cloner.generate(text, lang=lang, profile=profile)
+            server_url = self.server_url_input.text().strip() if hasattr(self, "server_url_input") else ""
+            if not server_url:
+                self.tts_status.setText("Enter Kaggle server URL first.")
+                QMessageBox.information(
+                    self,
+                    "Kaggle Server URL Needed",
+                    "Please enter your Kaggle server URL in the box above.\n\n"
+                    "Click 'How to run on Kaggle' for 1-click instructions, or switch the voice engine "
+                    "to 'Apple Speech (Instant · 0 MB)' to hear it right now.",
+                )
+                return
 
-                    def _play_result():
-                        self.tts_play_btn.setEnabled(True)
-                        if audio is not None and len(audio) > 0:
-                            self.tts_status.setText("Playing your voice…")
-                            try:
-                                import sounddevice as sd
-                                sd.play(audio, samplerate=24000)
-                                def _wait_finish():
-                                    sd.wait()
-                                    QTimer.singleShot(0, lambda: self.tts_status.setText("Finished"))
-                                threading.Thread(target=_wait_finish, daemon=True).start()
-                            except Exception as e:
-                                self.tts_status.setText(f"Playback error: {e}")
-                        else:
-                            self.tts_status.setText("Cloned synthesis unavailable, using Apple Speech…")
+            self.tts_status.setText("Sending to Kaggle GPU cloner…")
+            self.tts_play_btn.setEnabled(False)
+            self.tts_play_btn.setText("Generating…")
+            self.tts_play_btn.setIcon(icons.icon("soundwave", size=14))
+            self._is_speaking_tts = True
+
+            from ..audio.voice_cloner import generate_remote
+
+            def _remote_worker():
+                audio, err = generate_remote(server_url, text, lang=lang, profile=profile)
+
+                def _handle_result():
+                    self.tts_play_btn.setEnabled(True)
+                    self.tts_play_btn.setText("Speak text")
+                    self.tts_play_btn.setIcon(icons.icon("play", size=14))
+
+                    if audio is not None and len(audio) > 0:
+                        self.tts_status.setText("Playing cloned voice…")
+                        try:
+                            import sounddevice as sd
+                            sd.play(audio, samplerate=24000)
+
+                            def _wait_done():
+                                sd.wait()
+                                QTimer.singleShot(0, lambda: self.tts_status.setText("Finished"))
+                            threading.Thread(target=_wait_done, daemon=True).start()
+                        except Exception as e:
+                            self.tts_status.setText(f"Playback error: {e}")
+                    else:
+                        self._is_speaking_tts = False
+                        err_msg = err or "Unknown synthesis error"
+                        self.tts_status.setText(f"Kaggle error: {err_msg[:40]}")
+                        reply = QMessageBox.question(
+                            self,
+                            "Kaggle Synthesis Failed",
+                            f"Could not synthesize speech on Kaggle:\n{err_msg}\n\n"
+                            "Would you like to speak using Apple Speech instead?",
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        )
+                        if reply == QMessageBox.StandardButton.Yes:
                             self._speak_apple(text, lang)
 
-                    QTimer.singleShot(0, _play_result)
+                QTimer.singleShot(0, _handle_result)
 
-                threading.Thread(target=_cloner_worker, daemon=True).start()
-                return
+            threading.Thread(target=_remote_worker, daemon=True).start()
+            return
 
         # Default: Apple on-device speech
         self._speak_apple(text, lang)
@@ -487,16 +649,6 @@ class VoicePage(QWidget):
         if not ok:
             _on_done()
             self.tts_status.setText("Couldn't start speech")
-
-    def _download_model(self) -> None:
-        from ..paths import app_data_dir
-        dest = app_data_dir() / "models" / "omnivoice"
-        QMessageBox.information(
-            self,
-            "Download OmniVoice",
-            f"The OmniVoice zero-shot voice cloning model (~3.3 GB) will be downloaded to:\n{dest}\n\n"
-            "This model runs locally on Apple Silicon GPU and never sends any voice data outside your Mac.",
-        )
 
     def _open_enrollment(self) -> None:
         from .voice_enroll_dialog import VoiceEnrollDialog
@@ -593,7 +745,7 @@ class MainWindow(QMainWindow):
         self.note.back.connect(lambda: self._go("library"))
         self.note.rewrite.connect(self._rewrite)
         self.note.changed.connect(self._counts)
-        self.voice = VoicePage(lambda: self.engines.recognizer)
+        self.voice = VoicePage(lambda: self.engines.recognizer, settings=settings)
         self.settings_page = SettingsPage(settings, self.engines)
         self.settings_page.appearance_changed.connect(self._appearance)
         self.pages = {"library": self.library, "tasks": self.tasks, "recording": self.recording, "note": self.note,
