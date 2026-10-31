@@ -179,6 +179,12 @@ class VoiceEnrollDialog(QDialog):
 
     def _toggle_record(self) -> None:
         if not self.is_recording:
+            # Stop any audio playback before recording to prevent mic echo/contamination
+            try:
+                import sounddevice as sd
+                sd.stop()
+            except Exception:
+                pass
             # Start
             self.mic = MicRecorder()
             try:
@@ -274,6 +280,22 @@ class VoiceEnrollDialog(QDialog):
 
     def reject(self) -> None:
         self.timer.stop()
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
         if self.is_recording and self.mic:
             self.mic.stop()
         super().reject()
+
+    def closeEvent(self, event) -> None:
+        self.timer.stop()
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
+        if self.is_recording and self.mic:
+            self.mic.stop()
+        super().closeEvent(event)

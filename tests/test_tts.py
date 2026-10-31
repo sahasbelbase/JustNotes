@@ -82,3 +82,12 @@ def test_note_page_read_aloud_ui(tmp_path):
     page._stop_read_aloud()
     assert page.read_btn.text() == "Read aloud"
 
+
+def test_speech_synthesizer_reentrant_lock():
+    synth = SpeechSynthesizer()
+    if not synth.is_available:
+        return
+    with synth._lock:
+        synth._on_synthesizer_finish()
+        synth.stop()
+

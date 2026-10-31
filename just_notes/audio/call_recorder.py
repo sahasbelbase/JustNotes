@@ -6,6 +6,8 @@ Uses the compiled call_audio ScreenCaptureKit helper binary.
 from __future__ import annotations
 
 import json
+import os
+import select
 import subprocess
 import sys
 import threading
@@ -23,8 +25,29 @@ SAMPLE_RATE = 16000
 def get_call_audio_bin() -> Optional[Path]:
     if sys.platform != "darwin":
         return None
+
+    # Check bundled app binary first (PyInstaller frozen app)
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).parent
+        candidates = [
+            exe_dir.parent / "Frameworks" / "bin" / "call_audio",
+            exe_dir.parent / "Frameworks" / "call_audio",
+            exe_dir / "bin" / "call_audio",
+            exe_dir / "call_audio",
+            exe_dir / "_internal" / "bin" / "call_audio",
+            exe_dir / "_internal" / "call_audio",
+            Path(getattr(sys, "_MEIPASS", "")) / "bin" / "call_audio",
+            Path(getattr(sys, "_MEIPASS", "")) / "call_audio",
+        ]
+        for c in candidates:
+            if c.exists() and os.access(c, os.X_OK):
+                return c
+
     bin_dir = app_data_dir() / "bin"
     bin_path = bin_dir / "call_audio"
+    if bin_path.exists() and os.access(bin_path, os.X_OK):
+        return bin_path
+
     source = Path(__file__).parent / "call_audio.swift"
     if not source.exists():
         return None
@@ -70,7 +93,11 @@ class CallAudioRecorder:
                 stderr=subprocess.PIPE,
                 bufsize=0,
             )
-            # Read first line from stderr for ready confirmation
+            # Read first line from stderr with 2.0s timeout to prevent freezing GUI
+            rlist, _, _ = select.select([self._proc.stderr], [], [], 2.0)
+            if not rlist:
+                self.stop()
+                return False
             first_line = self._proc.stderr.readline().decode("utf-8", errors="replace")
             info = json.loads(first_line)
             if "error" in info:

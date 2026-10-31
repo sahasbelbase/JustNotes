@@ -166,23 +166,30 @@ class Store:
         if not words:
             return []
         with self._lock:
+            rows = []
             if all(len(w) >= 3 for w in words):
-                match = " AND ".join('"' + w.replace('"', '""') + '"' for w in words)
-                rows = self._db.execute(
-                    "SELECT rowid, title, snippet(search, 1, '[', ']', '…', 12) FROM search WHERE search MATCH ? "
-                    "ORDER BY bm25(search) LIMIT ?", (match, limit)).fetchall()
-            else:  # the trigram index can't look up one- or two-letter words: scan, and match whole words only
-                cond = " AND ".join("(title LIKE ? OR body LIKE ?)" for _ in words)
-                args = [x for w in words for x in (f"%{w}%", f"%{w}%")]
-                found = self._db.execute(f"SELECT rowid, title, body FROM search WHERE {cond}", args).fetchall()
-                rows = []
-                for rowid, title, body in found:
-                    text = f"{title}\n{body}"
-                    hits = [_whole_word(w).search(text) for w in words]
-                    if all(hits):
-                        start = max(0, hits[0].start() - 60)
-                        rows.append((rowid, title, text[start:hits[0].end() + 60]))
-                rows = rows[:limit]
+                try:
+                    match = " AND ".join('"' + w.replace('"', '""') + '"' for w in words)
+                    rows = self._db.execute(
+                        "SELECT rowid, title, snippet(search, 1, '[', ']', '…', 12) FROM search WHERE search MATCH ? "
+                        "ORDER BY bm25(search) LIMIT ?", (match, limit)).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            if not rows and not all(len(w) >= 3 for w in words):
+                # the trigram index can't look up one- or two-letter words: scan, and match whole words only
+                try:
+                    cond = " AND ".join("(title LIKE ? OR body LIKE ?)" for _ in words)
+                    args = [x for w in words for x in (f"%{w}%", f"%{w}%")]
+                    found = self._db.execute(f"SELECT rowid, title, body FROM search WHERE {cond}", args).fetchall()
+                    for rowid, title, body in found:
+                        text = f"{title}\n{body}"
+                        hits = [_whole_word(w).search(text) for w in words]
+                        if all(hits):
+                            start = max(0, hits[0].start() - 60)
+                            rows.append((rowid, title, text[start:hits[0].end() + 60]))
+                    rows = rows[:limit]
+                except sqlite3.OperationalError:
+                    rows = []
         return [{"id": r[0], "title": r[1], "snippet": r[2]} for r in rows]
 
 

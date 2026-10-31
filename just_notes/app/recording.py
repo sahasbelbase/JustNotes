@@ -74,6 +74,7 @@ class RecordingPage(QWidget):
         disabled_sources = [] if is_call_audio_available() else ["room_and_call"]
         self.source = Segmented(SOURCES, settings.listen_to, disabled=disabled_sources,
                                 tips={"room_and_call": "Records room microphone and incoming call audio (Zoom/Meet/Teams)."})
+        self.source.changed.connect(self._set_source)
         col.addWidget(self.source)
         choices.addLayout(col)
         col = QVBoxLayout()
@@ -158,18 +159,23 @@ class RecordingPage(QWidget):
             self.lines.addStretch()
             self._speakers([])
 
+    def _set_source(self, key: str) -> None:
+        self.settings.listen_to = key
+        self.settings.save()
+
     def _set_language(self, key: str) -> None:
         self.settings.language = key
         self.settings.save()
         self.engine_note.setText(self.engines.describe(key))
 
     def start(self) -> None:
-        problem = self.engines.problem(self.settings.language)
+        lang = self.language.current or self.settings.language
+        source = self.source.current or self.settings.listen_to
+        problem = self.engines.problem(lang)
         if problem:
             self.engine_note.setText(problem)
             return
         kriti, english, recognizer = self.engines.get()
-        lang = self.settings.language
         from ..audio.voice_profile import VoiceProfile
 
         profile = VoiceProfile.load()
@@ -186,7 +192,7 @@ class RecordingPage(QWidget):
             speakers,
             lang,
         )
-        self.mic = MicRecorder(source=self.source.current)
+        self.mic = MicRecorder(source=source)
         try:
             self.mic.start()
         except Exception as e:  # no microphone, or no permission

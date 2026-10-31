@@ -8,6 +8,11 @@ mkdir -p build
 echo "--> Icon"
 PYTHONPATH=. .venv/bin/python packaging/make_icon.py build/AppIcon.icns
 
+echo "--> Swift helpers"
+mkdir -p build/bin
+swiftc -O -o build/bin/apple_fm just_notes/notes/apple_fm.swift
+swiftc -O -o build/bin/call_audio just_notes/audio/call_audio.swift
+
 echo "--> PyInstaller"
 .venv/bin/pyinstaller --clean -y --distpath dist --workpath build/pyinstaller packaging/justnotes.spec
 

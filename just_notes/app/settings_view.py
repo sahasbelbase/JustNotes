@@ -168,9 +168,10 @@ class SettingsPage(QWidget):
             devices = []
         card.box.addWidget(_row("Microphone", label(devices[0] if devices else "No microphone found"),
                                 "Just Notes uses the microphone macOS is set to use."))
-        card.box.addWidget(_row("Online calls", label("Coming next", "helpText"),
-                                "Recording the sound of Zoom, Meet or Teams calls needs a small macOS helper. "
-                                "For now, record calls on speaker so the microphone hears both sides."))
+        from ..audio.call_recorder import is_call_audio_available
+        has_call = is_call_audio_available()
+        card.box.addWidget(_row("Online calls", _status("ScreenCaptureKit ready" if has_call else "Not available", ok=has_call),
+                                "Captures Zoom, Google Meet or Teams meeting audio in sync with the room microphone."))
         card.box.addWidget(_row("Keep the audio", self._combo([("always", "With each note"), ("never", "Delete once notes are written")],
                                                               self.settings.keep_audio, lambda v: self._save(keep_audio=v)),
                                 "With the audio kept, tapping a time in the notes plays that moment."))
@@ -181,8 +182,27 @@ class SettingsPage(QWidget):
         self._populate_voice_card(card)
         box.addWidget(card)
 
+    def _play_clip(self, path: Path) -> None:
+        try:
+            import sounddevice as sd
+            from ..audio.voice_profile import read_take_wav
+            audio = read_take_wav(path)
+            if audio is not None and len(audio) > 0:
+                sd.stop()
+                sd.play(audio, samplerate=16000)
+        except Exception:
+            pass
+
+    def hideEvent(self, event) -> None:
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
+        super().hideEvent(event)
+
     def _populate_voice_card(self, card: Card) -> None:
-        from ..audio.voice_profile import VoiceProfile
+        from ..audio.voice_profile import ENROLLMENT_PHRASES, VoiceProfile
 
         clear(card.box)
         profile = VoiceProfile.load()
@@ -192,9 +212,21 @@ class SettingsPage(QWidget):
                 _row("Enrolled voice", _status(f"Active · {profile.name}"),
                      f"Consistency {profile.consistency:.2f} · Match threshold {profile.threshold:.2f}")
             )
-            card.box.addWidget(
-                _row("Reference clips", label(f"{len(profile.clips)} reference clips saved in application data.", "helpText"))
-            )
+            takes_box = QHBoxLayout()
+            takes_box.setSpacing(8)
+            for phrase in ENROLLMENT_PHRASES:
+                pid = phrase["id"]
+                p_path = profile.clip_path(pid)
+                if p_path and p_path.exists():
+                    p_btn = QPushButton(phrase["title"])
+                    p_btn.setObjectName("chipBtn")
+                    p_btn.setIcon(icons.icon("volume", size=13))
+                    p_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    p_btn.clicked.connect(lambda _=False, path=p_path: self._play_clip(path))
+                    takes_box.addWidget(p_btn)
+            takes_box.addStretch()
+            card.box.addWidget(_row("Reference takes", takes_box, "Click any phrase to hear the enrolled reference take."))
+
             btn_box = QHBoxLayout()
             btn_box.setSpacing(10)
             re_enroll = button("Re-enroll voice", on_click=lambda: self._open_enrollment(card))

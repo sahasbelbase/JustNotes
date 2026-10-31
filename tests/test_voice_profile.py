@@ -11,6 +11,7 @@ from just_notes.audio.voice_profile import (
     VoiceProfile,
     build_voice_profile,
     clean_take_audio,
+    read_take_wav,
     write_take_wav,
 )
 
@@ -126,4 +127,16 @@ def test_load_voice_profile_from_just_talk_db(tmp_path, monkeypatch):
     assert loaded.name == "Me"
     assert loaded.threshold == 0.65
     assert len(loaded.embedding) == 512
+
+
+def test_read_take_wav_roundtrip(tmp_path):
+    p = tmp_path / "take.wav"
+    audio = np.linspace(-0.5, 0.5, 16000, dtype=np.float32)
+    write_take_wav(p, audio)
+    loaded = read_take_wav(p)
+    assert loaded is not None
+    assert len(loaded) == 16000
+    np.testing.assert_allclose(loaded, audio, atol=1e-3)
+
+    assert read_take_wav(tmp_path / "does_not_exist.wav") is None
 

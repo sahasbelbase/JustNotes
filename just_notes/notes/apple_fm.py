@@ -7,6 +7,7 @@ Matches the NotesModel interface (path, n_ctx, load_sec, notes()).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -24,8 +25,29 @@ def get_apple_fm_bin() -> Optional[Path]:
     """Compile or locate the apple_fm helper executable."""
     if sys.platform != "darwin":
         return None
+
+    # Check bundled app binary first (PyInstaller frozen app)
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).parent
+        candidates = [
+            exe_dir.parent / "Frameworks" / "bin" / "apple_fm",
+            exe_dir.parent / "Frameworks" / "apple_fm",
+            exe_dir / "bin" / "apple_fm",
+            exe_dir / "apple_fm",
+            exe_dir / "_internal" / "bin" / "apple_fm",
+            exe_dir / "_internal" / "apple_fm",
+            Path(getattr(sys, "_MEIPASS", "")) / "bin" / "apple_fm",
+            Path(getattr(sys, "_MEIPASS", "")) / "apple_fm",
+        ]
+        for c in candidates:
+            if c.exists() and os.access(c, os.X_OK):
+                return c
+
     bin_dir = app_data_dir() / "bin"
     bin_path = bin_dir / "apple_fm"
+    if bin_path.exists() and os.access(bin_path, os.X_OK):
+        return bin_path
+
     source = Path(__file__).parent / "apple_fm.swift"
     if not source.exists():
         return None

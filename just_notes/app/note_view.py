@@ -3,6 +3,7 @@ tapping a time plays the recording from there, so anything important can be chec
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
@@ -64,7 +65,7 @@ class NotePage(QWidget):
             self.player.playbackStateChanged.connect(lambda _: self._play_icon())
         return self.player
 
-    def play_from(self, at: float) -> None:
+    def play_from(self, at: float, preroll: float = 0.0) -> None:
         self._stop_read_aloud()
         note = self.store.get(self.note_id)
         if not note or not note.get("audio") or not Path(note["audio"]).exists():
@@ -72,7 +73,8 @@ class NotePage(QWidget):
         p = self._player()
         if p.source().toLocalFile() != note["audio"]:
             p.setSource(QUrl.fromLocalFile(note["audio"]))
-        p.setPosition(int(max(0.0, at - 1.0) * 1000))  # a second early, to hear it come up
+        target_ms = int(max(0.0, at - preroll) * 1000)
+        p.setPosition(target_ms)
         p.play()
 
     def _toggle(self) -> None:
@@ -83,7 +85,7 @@ class NotePage(QWidget):
         if p.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             p.pause()
         else:
-            self.play_from(p.position() / 1000 + 1.0 if p.position() else 0.0)
+            self.play_from(p.position() / 1000 if p.position() else 0.0, preroll=0.0)
 
     def _position(self, ms: int) -> None:
         if hasattr(self, "slider") and not self.slider.isSliderDown():
@@ -316,7 +318,7 @@ class NotePage(QWidget):
             row.addWidget(self.play_btn)
             self.slider = QSlider(Qt.Orientation.Horizontal)
             self.slider.setRange(0, int(note["duration"] * 1000))
-            self.slider.sliderReleased.connect(lambda: self.play_from(self.slider.value() / 1000 + 1.0))
+            self.slider.sliderReleased.connect(lambda: self.play_from(self.slider.value() / 1000, preroll=0.0))
             row.addWidget(self.slider, 1)
             self.where = label(f"0:00 / {clock(note['duration'])}", "helpText")
             row.addWidget(self.where)
@@ -341,7 +343,7 @@ class NotePage(QWidget):
             head.addWidget(who)
             at = clock(turn["start"])
             if has_audio:
-                head.addWidget(time_button(at, lambda _=False, t=turn["start"]: self.play_from(t + 1.0)))
+                head.addWidget(time_button(at, lambda _=False, t=turn["start"]: self.play_from(t, preroll=1.0)))
             else:
                 head.addWidget(label(at, "helpText"))
             head.addStretch()
@@ -354,6 +356,8 @@ class NotePage(QWidget):
 
     def _name(self, speaker: str) -> None:
         note = self.store.get(self.note_id)
+        if not note:
+            return
         names = dict(note["speakers"] or {})
         name, ok = QInputDialog.getText(self, "Name this speaker", f"Who is {speaker_name(speaker, names)}?", text=names.get(speaker, ""))
         if ok:
@@ -364,6 +368,8 @@ class NotePage(QWidget):
 
     def _markdown(self) -> str:
         note = self.store.get(self.note_id)
+        if not note:
+            return ""
         names = note["speakers"] or {}
         notes = note["notes"] or {"summary": "", "key_points": [], "decisions": [], "action_items": []}
         named = {"main_point": with_names(notes.get("main_point", ""), names),
@@ -377,11 +383,16 @@ class NotePage(QWidget):
         return to_markdown(named, note["title"])
 
     def _copy(self) -> None:
-        QGuiApplication.clipboard().setText(self._markdown())
+        md = self._markdown()
+        if md:
+            QGuiApplication.clipboard().setText(md)
 
     def _export(self) -> None:
         note = self.store.get(self.note_id)
-        default = str(Path.home() / "Documents" / f"{note['title']}.md")
+        if not note:
+            return
+        safe_title = re.sub(r'[/\\:*?"<>|]', '_', note.get("title") or "Meeting")
+        default = str(Path.home() / "Documents" / f"{safe_title}.md")
         path, _ = QFileDialog.getSaveFileName(self, "Export notes", default, "Markdown (*.md)")
         if path:
             Path(path).write_text(self._markdown(), encoding="utf-8")

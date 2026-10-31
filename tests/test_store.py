@@ -78,3 +78,12 @@ def test_marked_moments_are_kept_and_old_libraries_gain_the_column(tmp_path):
     note_id = s.add("Old", marks=[12.5])
     assert s.get(note_id)["marks"] == [12.5]
     s.close()
+
+
+def test_search_handles_special_characters_gracefully(store):
+    store.add("Project Status", transcript=[{"speaker": "S1", "start": 0, "text": "Feature *&^%$#@! and 'quotes' and \"double\""}])
+    assert isinstance(store.search('"""'), list)
+    assert isinstance(store.search("'''"), list)
+    assert isinstance(store.search("AND OR NOT ()*^%"), list)
+    assert isinstance(store.search(""), list)
+    assert isinstance(store.search("   "), list)

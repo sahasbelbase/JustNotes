@@ -145,38 +145,204 @@ class TasksPage(QWidget):
 
 
 class VoicePage(QWidget):
-    """My voice: what exists so far, honestly. Training comes after the voice comparison."""
+    """My voice: enrollment, profile status, take playback, and on-device speaker recognition."""
 
-    def __init__(self):
+    def __init__(self, recognizer_getter=None):
         super().__init__()
+        self.recognizer_getter = recognizer_getter
+        self._playing_pid = None
+        self._playing_btn = None
         self.box = QVBoxLayout(self)
         self.box.setContentsMargins(36, 28, 36, 36)
-        self.box.setSpacing(14)
+        self.box.setSpacing(16)
+
+    def _stop_playback(self) -> None:
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
+        if self._playing_btn:
+            try:
+                self._playing_btn.setText("Listen")
+                self._playing_btn.setIcon(icons.icon("volume", size=14))
+            except Exception:
+                pass
+        self._playing_pid = None
+        self._playing_btn = None
+
+    def hideEvent(self, event) -> None:
+        self._stop_playback()
+        super().hideEvent(event)
 
     def refresh(self) -> None:
+        self._stop_playback()
         clear(self.box)
+        from ..audio.voice_profile import ENROLLMENT_PHRASES, VoiceProfile, read_take_wav
+
         self.box.addWidget(label("My voice", size=20, bold=True))
-        self.box.addWidget(label("A voice that sounds like you, in Nepali and English. Made and kept on this Mac.", "helpText"))
-        status = Card()
-        status.box.addWidget(label("Not trained yet", size=15, bold=True))
-        status.box.addWidget(label("Three voice models were tried on your recordings. Rate how they sound on the listening page; "
-                                   "the best one is then trained on your voice, on this Mac.", wrap=True))
-        status.box.addWidget(button("Open the listening test", "primaryBtn",
-                                    on_click=lambda: QDesktopServices.openUrl(QUrl("http://127.0.0.1:8767/listen"))), 0, Qt.AlignmentFlag.AlignLeft)
-        self.box.addWidget(status)
-        meta = Path.home() / "Documents" / "JustNotes-lab" / "voice" / "step1" / "dataset" / "metadata.jsonl"
-        if meta.exists():
-            rows = [json.loads(x) for x in meta.read_text(encoding="utf-8").splitlines() if x.strip()]
-            minutes = {}
-            for r in rows:
-                minutes[r["lang"]] = minutes.get(r["lang"], 0) + r["secs"] / 60
+        self.box.addWidget(
+            label("A voice profile made and kept on this Mac. Teaches Just Notes to recognize when you speak "
+                  "in meetings and tag your action items automatically.", "helpText", wrap=True)
+        )
+
+        profile = VoiceProfile.load()
+        if profile:
+            # Enrolled Profile Card
             card = Card()
-            card.box.addWidget(label("Your recordings", size=14, bold=True))
-            card.box.addWidget(label(f"{len(rows)} clips · {sum(minutes.values()):.0f} min · 48 kHz", "helpText"))
-            for key, name in (("ne", "Nepali"), ("en", "English"), ("mixed", "Mixed")):
-                card.box.addWidget(label(f"{name}: {minutes.get(key, 0):.1f} min"))
+            header = QHBoxLayout()
+            header.addWidget(dot("#10B981", 9))
+            header.addWidget(label("Voice profile active", size=15, bold=True))
+            header.addStretch()
+            if profile.updated:
+                header.addWidget(label(f"Updated {profile.updated[:10]}", "helpText"))
+            card.box.addLayout(header)
+
+            stats_row = QHBoxLayout()
+            stats_row.setSpacing(20)
+
+            name_col = QVBoxLayout()
+            name_col.addWidget(label("Name", "helpText"))
+            name_col.addWidget(label(profile.name or "Me", bold=True))
+            stats_row.addLayout(name_col)
+
+            cons_col = QVBoxLayout()
+            cons_col.addWidget(label("Consistency", "helpText"))
+            qual = "High consistency" if profile.consistency >= 0.70 else "Acceptable"
+            cons_col.addWidget(label(f"{profile.consistency:.2f} · {qual}", bold=True))
+            stats_row.addLayout(cons_col)
+
+            thresh_col = QVBoxLayout()
+            thresh_col.addWidget(label("Match threshold", "helpText"))
+            thresh_col.addWidget(label(f"{profile.threshold:.2f}", bold=True))
+            stats_row.addLayout(thresh_col)
+
+            stats_row.addStretch()
+            card.box.addLayout(stats_row)
+
+            # Action buttons
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(12)
+            reenroll_btn = button("Re-enroll voice (~30s)", "primaryBtn", icon="mic", on_click=self._open_enrollment)
+            btn_row.addWidget(reenroll_btn)
+
+            del_btn = QPushButton("Delete profile")
+            del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            del_btn.setStyleSheet("color: #DC2626; border: 1px solid rgba(220,38,38,0.3); border-radius: 6px; padding: 5px 12px;")
+            del_btn.clicked.connect(self._delete_profile)
+            btn_row.addWidget(del_btn)
+            btn_row.addStretch()
+            card.box.addLayout(btn_row)
             self.box.addWidget(card)
+
+            # Reference Takes Card
+            takes_card = Card()
+            takes_card.box.addWidget(label("Enrolled reference takes", size=14, bold=True))
+            takes_card.box.addWidget(label("Three short phrases recorded to extract your CAM++ speaker embedding.", "helpText"))
+
+            for phrase in ENROLLMENT_PHRASES:
+                pid = phrase["id"]
+                p_path = profile.clip_path(pid)
+                p_row = QHBoxLayout()
+                p_row.setSpacing(12)
+                p_col = QVBoxLayout()
+                p_col.setSpacing(2)
+                p_col.addWidget(label(phrase["title"], bold=True))
+                p_col.addWidget(label(f"“{phrase['text']}”", "helpText", wrap=True))
+                p_row.addLayout(p_col, 1)
+
+                if p_path and p_path.exists():
+                    p_btn = QPushButton("Listen")
+                    p_btn.setObjectName("chipBtn")
+                    p_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    p_btn.setIcon(icons.icon("volume", size=14))
+                    p_btn.clicked.connect(lambda _=False, path=p_path, b=p_btn, i=pid: self._toggle_clip(path, b, i))
+                    p_row.addWidget(p_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+                takes_card.box.addLayout(p_row)
+            self.box.addWidget(takes_card)
+        else:
+            # Not Enrolled Card
+            card = Card()
+            header = QHBoxLayout()
+            header.addWidget(dot("#F59E0B", 9))
+            header.addWidget(label("Not enrolled yet", size=15, bold=True))
+            header.addStretch()
+            card.box.addLayout(header)
+
+            card.box.addWidget(
+                label("Enroll your voice in ~30 seconds across 3 short phrases (English, Nepali, mixed speech). "
+                      "Just Notes will recognize your voice in meetings, label your turns with your name, "
+                      "and clean click artifacts automatically.", "lead", wrap=True)
+            )
+
+            enroll_btn = button("Enroll my voice (~30s)", "primaryBtn", icon="mic", on_click=self._open_enrollment)
+            card.box.addWidget(enroll_btn, 0, Qt.AlignmentFlag.AlignLeft)
+            self.box.addWidget(card)
+
+        # What this does / privacy card
+        info = Card("surfaceRaised")
+        info.box.addWidget(label("How Just Notes uses your voice", size=14, bold=True))
+        info.box.addWidget(label("● <b>Automatic speaker diarization:</b> In multi-speaker meetings, your speech is automatically matched to your profile and tagged as 'Me'.", wrap=True))
+        info.box.addWidget(label("● <b>100% private on this Mac:</b> CAM++ 512-dimensional voice embeddings are computed locally. No biometric voice data is ever transmitted anywhere.", wrap=True))
+        info.box.addWidget(label("● <b>Shared with Just Talk:</b> Profile is stored in application support and works seamlessly across both Just Notes and Just Talk.", wrap=True))
+        self.box.addWidget(info)
+
         self.box.addStretch()
+
+    def _open_enrollment(self) -> None:
+        from .voice_enroll_dialog import VoiceEnrollDialog
+
+        rec = self.recognizer_getter() if self.recognizer_getter else None
+        dlg = VoiceEnrollDialog(recognizer=rec, parent=self)
+        dlg.enrolled.connect(lambda _: self.refresh())
+        dlg.exec()
+
+    def _delete_profile(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Delete voice profile?",
+            "Are you sure you want to delete your enrolled voice profile and audio clips? "
+            "You can re-enroll at any time.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            from ..audio.voice_profile import VoiceProfile
+            VoiceProfile.delete()
+            self.refresh()
+
+    def _toggle_clip(self, path: Path, btn: QPushButton, pid: str) -> None:
+        try:
+            import sounddevice as sd
+        except ImportError:
+            return
+
+        if self._playing_pid == pid:
+            self._stop_playback()
+            return
+
+        self._stop_playback()
+
+        from ..audio.voice_profile import read_take_wav
+        audio = read_take_wav(path)
+        if audio is None or len(audio) == 0:
+            return
+
+        self._playing_pid = pid
+        self._playing_btn = btn
+        btn.setText("Stop")
+        btn.setIcon(icons.icon("stop", size=14))
+
+        def _play_worker():
+            try:
+                sd.play(audio, samplerate=16000)
+                sd.wait()
+            finally:
+                def _done():
+                    if self._playing_pid == pid:
+                        self._stop_playback()
+                QTimer.singleShot(0, _done)
+
+        threading.Thread(target=_play_worker, daemon=True).start()
 
 
 class MainWindow(QMainWindow):
@@ -218,7 +384,7 @@ class MainWindow(QMainWindow):
         self.note.back.connect(lambda: self._go("library"))
         self.note.rewrite.connect(self._rewrite)
         self.note.changed.connect(self._counts)
-        self.voice = VoicePage()
+        self.voice = VoicePage(lambda: self.engines.recognizer)
         self.settings_page = SettingsPage(settings, self.engines)
         self.settings_page.appearance_changed.connect(self._appearance)
         self.pages = {"library": self.library, "tasks": self.tasks, "recording": self.recording, "note": self.note,
@@ -384,4 +550,6 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self.recording.stop()
+        self.note._stop_read_aloud()
+        self.voice._stop_playback()
         super().closeEvent(event)

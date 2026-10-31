@@ -96,7 +96,7 @@ class SpeechSynthesizer:
     """Thread-safe speech synthesizer controlling on-device speech playback."""
 
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._synth = AVSpeechSynthesizer.new() if AVSpeechSynthesizer else None
         if self._synth and _SynthDelegate:
             self._delegate = _SynthDelegate.alloc().initWithOwner_(self)
@@ -136,7 +136,8 @@ class SpeechSynthesizer:
             return False
 
         with self._lock:
-            # Stop any ongoing speech
+            # Clear previous finish callback before stopping to avoid old cancel firing
+            self._on_finish = None
             if self._synth.isSpeaking():
                 self._synth.stopSpeakingAtBoundary_(AVSpeechBoundaryImmediate)
 

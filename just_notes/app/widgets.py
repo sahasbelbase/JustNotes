@@ -110,6 +110,7 @@ class Segmented(QFrame):
     def __init__(self, options: Iterable[Tuple[str, str]], current: str, disabled: Iterable[str] = (), tips: dict = None):
         super().__init__()
         self.setObjectName("surfaceRaised")
+        self._current = current
         row = QHBoxLayout(self)
         row.setContentsMargins(3, 3, 3, 3)
         row.setSpacing(2)
@@ -125,14 +126,23 @@ class Segmented(QFrame):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             if tips and key in tips:
                 b.setToolTip(tips[key])
-            b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
+            b.clicked.connect(lambda _=False, k=key: self._on_clicked(k))
             self.group.addButton(b)
             row.addWidget(b)
             self.buttons[key] = b
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
 
+    def _on_clicked(self, key: str) -> None:
+        self._current = key
+        self.changed.emit(key)
+
+    @property
+    def current(self) -> str:
+        return self._current
+
     def set_current(self, key: str) -> None:
         if key in self.buttons:
+            self._current = key
             self.buttons[key].setChecked(True)
 
 

@@ -111,6 +111,20 @@ def write_take_wav(path: Path, audio: np.ndarray, sr: int = SAMPLE_RATE) -> None
         w.writeframes((np.clip(audio, -1, 1 - 2 ** -15) * 2 ** 15).astype("<i2").tobytes())
 
 
+def read_take_wav(path: Path) -> Optional[np.ndarray]:
+    """Read 16-bit mono WAV into float32 array [-1.0, 1.0]."""
+    if not Path(path).exists():
+        return None
+    try:
+        with wave.open(str(path), "rb") as w:
+            n_frames = w.getnframes()
+            data = w.readframes(n_frames)
+            raw = np.frombuffer(data, dtype="<i2").astype(np.float32)
+            return raw / (2 ** 15)
+    except Exception:
+        return None
+
+
 @dataclass
 class VoiceProfile:
     name: str = "Me"
@@ -120,6 +134,16 @@ class VoiceProfile:
     threshold: float = DEFAULT_MATCH_THRESHOLD
     embedding: List[float] = field(default_factory=list)
     clips: Dict[str, str] = field(default_factory=dict)  # phrase id -> relative file path
+
+    def clip_path(self, phrase_id: str) -> Optional[Path]:
+        rel = self.clips.get(phrase_id)
+        if not rel:
+            return None
+        for base in [voice_profile_dir(), just_talk_voice_profile_dir()]:
+            p = base / rel
+            if p.exists():
+                return p
+        return None
 
     @property
     def embedding_array(self) -> Optional[np.ndarray]:

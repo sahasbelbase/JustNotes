@@ -36,6 +36,11 @@ hidden_imports = [
     "Speech",
 ]
 binaries = collect_dynamic_libs("llama_cpp")  # llama.cpp loads these with ctypes
+bin_dir = project_root / "build" / "bin"
+if (bin_dir / "apple_fm").exists():
+    binaries.append((str(bin_dir / "apple_fm"), "bin"))
+if (bin_dir / "call_audio").exists():
+    binaries.append((str(bin_dir / "call_audio"), "bin"))
 
 a = Analysis(
     [str(project_root / "packaging" / "launch.py")],
