@@ -91,3 +91,47 @@ def test_speech_synthesizer_reentrant_lock():
         synth._on_synthesizer_finish()
         synth.stop()
 
+
+def test_detect_language():
+    from just_notes.audio.tts import detect_language
+
+    assert detect_language("नमस्ते, सबैजनालाई स्वागत छ।") == "ne"
+    assert detect_language("Hello world, this is a test.") == "en"
+    assert detect_language("Tomorrow को meeting मा report दिनुहोला।") == "mixed"
+    assert detect_language("") == "en"
+
+
+def test_voice_cloner_helpers():
+    from just_notes.audio.voice_cloner import get_omnivoice_dir, is_cloner_available, is_omnivoice_downloaded
+
+    model_dir = get_omnivoice_dir()
+    assert model_dir.name == "omnivoice"
+    # When weights are not downloaded, helper functions return boolean
+    assert isinstance(is_omnivoice_downloaded(), bool)
+    assert isinstance(is_cloner_available(), bool)
+
+
+def test_voice_page_tts_playground():
+    import sys
+    from PySide6.QtWidgets import QApplication
+    from just_notes.app.window import VoicePage
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    vp = VoicePage()
+    vp.refresh()
+
+    assert hasattr(vp, "tts_input")
+    assert hasattr(vp, "engine_selector")
+    assert vp.engine_selector.current == "system"
+
+    # Test setting text and speaking
+    vp.tts_input.setPlainText("नमस्ते, यो परीक्षण हो।")
+    assert vp.tts_input.toPlainText() == "नमस्ते, यो परीक्षण हो।"
+    vp._speak_text()
+    assert vp._is_speaking_tts is True
+
+    # Test stop
+    vp._stop_tts()
+    assert vp._is_speaking_tts is False
+    assert vp.tts_status.text() == "Stopped"
+

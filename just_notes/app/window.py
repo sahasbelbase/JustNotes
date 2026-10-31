@@ -10,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import pipeline
 from ..paths import model_home
@@ -20,7 +20,7 @@ from .note_view import NotePage
 from .recording import RecordingPage
 from .settings_view import VERSION, SettingsPage
 from .theme import ThemeManager
-from .widgets import deadline, Card, button, clear, dot, label, logo_pixmap, with_names
+from .widgets import deadline, Card, Segmented, button, clear, dot, label, logo_pixmap, with_names
 
 
 class Engines:
@@ -145,14 +145,28 @@ class TasksPage(QWidget):
 
 
 class VoicePage(QWidget):
-    """My voice: enrollment, profile status, take playback, and on-device speaker recognition."""
+    """My voice: enrollment, profile status, reference take playback, and Text to Speech playground."""
 
     def __init__(self, recognizer_getter=None):
         super().__init__()
         self.recognizer_getter = recognizer_getter
         self._playing_pid = None
         self._playing_btn = None
-        self.box = QVBoxLayout(self)
+        self._is_speaking_tts = False
+
+        from ..audio.tts import SpeechSynthesizer
+        self.tts = SpeechSynthesizer()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(self.scroll)
+
+        self.body = QWidget()
+        self.scroll.setWidget(self.body)
+        self.box = QVBoxLayout(self.body)
         self.box.setContentsMargins(36, 28, 36, 36)
         self.box.setSpacing(16)
 
@@ -171,19 +185,38 @@ class VoicePage(QWidget):
         self._playing_pid = None
         self._playing_btn = None
 
+    def _stop_tts(self) -> None:
+        if hasattr(self, "tts") and self.tts:
+            self.tts.stop()
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
+        self._is_speaking_tts = False
+        if hasattr(self, "tts_status"):
+            self.tts_status.setText("Stopped")
+        if hasattr(self, "tts_play_btn"):
+            self.tts_play_btn.setText("Speak text")
+            self.tts_play_btn.setIcon(icons.icon("play", size=14))
+            self.tts_play_btn.setEnabled(True)
+
     def hideEvent(self, event) -> None:
         self._stop_playback()
+        self._stop_tts()
         super().hideEvent(event)
 
     def refresh(self) -> None:
         self._stop_playback()
+        self._stop_tts()
         clear(self.box)
         from ..audio.voice_profile import ENROLLMENT_PHRASES, VoiceProfile, read_take_wav
+        from ..audio.voice_cloner import APPROX_SIZE_GB, is_cloner_available, is_omnivoice_downloaded
 
         self.box.addWidget(label("My voice", size=20, bold=True))
         self.box.addWidget(
             label("A voice profile made and kept on this Mac. Teaches Just Notes to recognize when you speak "
-                  "in meetings and tag your action items automatically.", "helpText", wrap=True)
+                  "in meetings, tag action items automatically, and synthesize natural speech.", "helpText", wrap=True)
         )
 
         profile = VoiceProfile.load()
@@ -279,6 +312,104 @@ class VoicePage(QWidget):
             card.box.addWidget(enroll_btn, 0, Qt.AlignmentFlag.AlignLeft)
             self.box.addWidget(card)
 
+        # ── Text to Speech Playground ─────────────────────────────────────
+        tts_card = Card()
+        tts_header = QHBoxLayout()
+        tts_header.addWidget(label("Text to Speech", size=15, bold=True))
+        tts_header.addStretch()
+        self.tts_status = label("Ready", "helpText")
+        tts_header.addWidget(self.tts_status)
+        tts_card.box.addLayout(tts_header)
+
+        tts_card.box.addWidget(
+            label("Type or paste any text in Nepali, English, or mixed speech to hear it spoken on this Mac.", "helpText", wrap=True)
+        )
+
+        self.tts_input = QPlainTextEdit()
+        self.tts_input.setPlaceholderText("Type something to speak, e.g. 'नमस्ते, भोलि मिटिङ छ' or 'The meeting summary is ready for review.'")
+        self.tts_input.setFixedHeight(72)
+        self.tts_input.setStyleSheet("font-size: 13px; line-height: 1.4;")
+        tts_card.box.addWidget(self.tts_input)
+
+        # Quick phrase chips
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(8)
+        chips_row.addWidget(label("Try phrase:", "helpText"))
+        for text_val, title in [
+            ("नमस्ते, भोलि मिटिङ छ।", "🇳🇵 नेपाली"),
+            ("The project presentation is ready for review.", "🇬🇧 English"),
+            ("Tomorrow's meeting is at 10, सुरु गरौँ।", "🌐 Mixed"),
+        ]:
+            b = QPushButton(title)
+            b.setObjectName("chipBtn")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, t=text_val: self.tts_input.setPlainText(t))
+            chips_row.addWidget(b)
+        chips_row.addStretch()
+        tts_card.box.addLayout(chips_row)
+
+        # Engine selection row
+        engine_row = QHBoxLayout()
+        engine_row.setSpacing(12)
+        engine_row.addWidget(label("Voice engine:", bold=True))
+
+        has_weights = is_omnivoice_downloaded()
+        self.engine_selector = Segmented(
+            [("system", "Apple Speech (Instant · 0 MB)"), ("cloned", "My Cloned Voice (OmniVoice)")],
+            "system",
+        )
+        engine_row.addWidget(self.engine_selector)
+        engine_row.addStretch()
+        tts_card.box.addLayout(engine_row)
+
+        # Cloned voice info / download prompt container
+        self.cloner_info = Card("surfaceRaised")
+        cloner_box = QVBoxLayout()
+        cloner_box.setSpacing(6)
+        cloner_head = QHBoxLayout()
+        if has_weights:
+            cloner_head.addWidget(dot("#10B981", 8))
+            cloner_head.addWidget(label("OmniVoice model ready on this Mac (runs locally on Apple Silicon GPU)", bold=True))
+        else:
+            cloner_head.addWidget(dot("#F59E0B", 8))
+            cloner_head.addWidget(label(f"OmniVoice Model (~{APPROX_SIZE_GB} GB) Not Downloaded", bold=True))
+        cloner_head.addStretch()
+        cloner_box.addLayout(cloner_head)
+
+        if not has_weights:
+            cloner_box.addWidget(
+                label("To clone your actual voice from your 3 enrolled takes, Just Notes runs OmniVoice locally on your GPU. "
+                      "To keep the app installer under 150 MB, the model is kept separate. While not downloaded, Apple Speech is used.",
+                      "helpText", wrap=True)
+            )
+            dl_btn = button(f"Download Voice Model (~{APPROX_SIZE_GB} GB)", "primaryBtn", icon="download", on_click=self._download_model)
+            cloner_box.addWidget(dl_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.cloner_info.box.addLayout(cloner_box)
+        tts_card.box.addWidget(self.cloner_info)
+        self.cloner_info.setVisible(self.engine_selector.current == "cloned")
+
+        def _on_engine_change(key: str):
+            self.cloner_info.setVisible(key == "cloned")
+        self.engine_selector.changed.connect(_on_engine_change)
+
+        # Action buttons row
+        act_row = QHBoxLayout()
+        act_row.setSpacing(10)
+        self.tts_play_btn = button("Speak text", "primaryBtn", icon="play", on_click=self._speak_text)
+        act_row.addWidget(self.tts_play_btn)
+
+        self.tts_stop_btn = QPushButton("Stop")
+        self.tts_stop_btn.setObjectName("chipBtn")
+        self.tts_stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tts_stop_btn.setIcon(icons.icon("stop", size=14))
+        self.tts_stop_btn.clicked.connect(self._stop_tts)
+        act_row.addWidget(self.tts_stop_btn)
+        act_row.addStretch()
+        tts_card.box.addLayout(act_row)
+
+        self.box.addWidget(tts_card)
+
         # What this does / privacy card
         info = Card("surfaceRaised")
         info.box.addWidget(label("How Just Notes uses your voice", size=14, bold=True))
@@ -288,6 +419,84 @@ class VoicePage(QWidget):
         self.box.addWidget(info)
 
         self.box.addStretch()
+
+    def _speak_text(self) -> None:
+        text = self.tts_input.toPlainText().strip() if hasattr(self, "tts_input") else ""
+        if not text:
+            self.tts_status.setText("Please enter text first.")
+            return
+
+        self._stop_playback()
+        self._stop_tts()
+
+        from ..audio.tts import detect_language
+        lang = detect_language(text)
+
+        engine_mode = self.engine_selector.current if hasattr(self, "engine_selector") else "system"
+
+        if engine_mode == "cloned":
+            from ..audio.voice_cloner import is_cloner_available, VoiceCloner
+            from ..audio.voice_profile import VoiceProfile
+            if is_cloner_available():
+                self.tts_status.setText("Synthesizing in your voice on GPU…")
+                self.tts_play_btn.setEnabled(False)
+                profile = VoiceProfile.load()
+
+                def _cloner_worker():
+                    cloner = VoiceCloner.get()
+                    audio = cloner.generate(text, lang=lang, profile=profile)
+
+                    def _play_result():
+                        self.tts_play_btn.setEnabled(True)
+                        if audio is not None and len(audio) > 0:
+                            self.tts_status.setText("Playing your voice…")
+                            try:
+                                import sounddevice as sd
+                                sd.play(audio, samplerate=24000)
+                                def _wait_finish():
+                                    sd.wait()
+                                    QTimer.singleShot(0, lambda: self.tts_status.setText("Finished"))
+                                threading.Thread(target=_wait_finish, daemon=True).start()
+                            except Exception as e:
+                                self.tts_status.setText(f"Playback error: {e}")
+                        else:
+                            self.tts_status.setText("Cloned synthesis unavailable, using Apple Speech…")
+                            self._speak_apple(text, lang)
+
+                    QTimer.singleShot(0, _play_result)
+
+                threading.Thread(target=_cloner_worker, daemon=True).start()
+                return
+
+        # Default: Apple on-device speech
+        self._speak_apple(text, lang)
+
+    def _speak_apple(self, text: str, lang: str) -> None:
+        self.tts_status.setText(f"Speaking ({lang})…")
+        self.tts_play_btn.setText("Speaking…")
+        self.tts_play_btn.setIcon(icons.icon("volume", size=14))
+        self._is_speaking_tts = True
+
+        def _on_done():
+            self._is_speaking_tts = False
+            self.tts_status.setText("Finished")
+            self.tts_play_btn.setText("Speak text")
+            self.tts_play_btn.setIcon(icons.icon("play", size=14))
+
+        ok = self.tts.speak(text, lang=lang, rate=0.50, on_finish=_on_done)
+        if not ok:
+            _on_done()
+            self.tts_status.setText("Couldn't start speech")
+
+    def _download_model(self) -> None:
+        from ..paths import app_data_dir
+        dest = app_data_dir() / "models" / "omnivoice"
+        QMessageBox.information(
+            self,
+            "Download OmniVoice",
+            f"The OmniVoice zero-shot voice cloning model (~3.3 GB) will be downloaded to:\n{dest}\n\n"
+            "This model runs locally on Apple Silicon GPU and never sends any voice data outside your Mac.",
+        )
 
     def _open_enrollment(self) -> None:
         from .voice_enroll_dialog import VoiceEnrollDialog

@@ -41,6 +41,17 @@ except ImportError:
     _SynthDelegate = None
 
 
+def detect_language(text: str) -> str:
+    """Auto-detect language: 'ne', 'en', or 'mixed' based on scripts present."""
+    has_ne = bool(re.search(r"[\u0900-\u097F]", text or ""))
+    has_en = bool(re.search(r"[A-Za-z]", text or ""))
+    if has_ne and has_en:
+        return "mixed"
+    if has_ne:
+        return "ne"
+    return "en"
+
+
 def clean_text_for_speech(text: str) -> str:
     """Strip markdown headers, bullets, brackets, and raw timestamps for natural speech flow."""
     # Remove markdown headers (### Header)
