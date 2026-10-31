@@ -116,8 +116,14 @@ Evening of 2026-10-20 (this chat):
    (en, ne, mixed ~30s total), cleans edge click artifacts with smooth fades, extracts 512-dim CAM++
    embedding, verifies consistency (>=0.50), saves WAV references and profile.json, and `Speakers`
    clusters tag "Me" automatically in live meeting transcripts.
-5. Then the shared core package + shared voice profile, then Just Notes features (notes model choice, voice
-   setup screen, read aloud), Nepali notes faithfulness test, packaging and release.
+5. **(DONE on 2026-10-31) Benchmark comparison & Read Aloud built**:
+   - **AMI Benchmark Rebuilt**: Restored all 20 manual meeting transcripts (`ES2004a` ... `TS3007d`).
+   - **Measured Notes Benchmarks**:
+     - `ES2014a` (19.1 min): Apple-FM (29.61s, 11 notes, 0 dashes, 0 invented numbers) vs Gemma 4 E4B (67.89s, 14 notes, 0 dashes, 0 invented numbers).
+     - `ES2004a` (17.5 min): Apple-FM (48.47s, 16 notes, 0 dashes, 0 invented numbers) vs Gemma 4 E4B (80.58s, 16 notes, 0 dashes, 0 invented numbers).
+   - **Read Aloud Built**: Native on-device TTS using macOS `AVSpeechSynthesizer` in `just_notes/audio/tts.py` and wired into `just_notes/app/note_view.py`. Cleans markdown/timestamps, converts structured notes into a spoken briefing, coordinates playback with audio player, and stops cleanly when navigating away.
+6. Then the shared core package + shared voice profile, then Just Notes features (notes model choice, voice
+   setup screen), Nepali notes faithfulness test, packaging and release.
 
 ## Open decisions (Sahas's)
 - Notes model (or Apple's built-in model if step 2 goes well).
@@ -131,7 +137,7 @@ Evening of 2026-10-20 (this chat):
 - Just Talk: `tests/test_mac_shortcuts.py::test_mac_hotkey_monitor_dynamic_shift` fails on GitHub's Mac runner
   about half the time (timing), passes on re-run. Main's post-merge build is red because of it. Offered a test
   fix, not done.
-- Just Notes: all 110 unit tests pass (test_listen updated on 2026-10-31 for multi-person rounds).
+- Just Notes: all 121 unit tests pass (test_tts and note view read aloud added on 2026-10-31).
 - Just Talk: `dist/JustTalk-macOS.dmg` is a stale tracked file from v2.0.1. It shows as modified after a local
   build. Never commit it.
 - Auto mode blocks an AI from merging pull requests: Sahas merges himself.

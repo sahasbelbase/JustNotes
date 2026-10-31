@@ -10,6 +10,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
 
+from ..audio.tts import SpeechSynthesizer, note_to_speech_briefing
 from ..live import turns
 from ..notes.summarize import to_markdown
 from . import icons
@@ -37,6 +38,8 @@ class NotePage(QWidget):
         self.store = store
         self.note_id = None
         self.player = None
+        self.tts = SpeechSynthesizer()
+        self.read_btn = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -62,6 +65,7 @@ class NotePage(QWidget):
         return self.player
 
     def play_from(self, at: float) -> None:
+        self._stop_read_aloud()
         note = self.store.get(self.note_id)
         if not note or not note.get("audio") or not Path(note["audio"]).exists():
             return
@@ -72,6 +76,7 @@ class NotePage(QWidget):
         p.play()
 
     def _toggle(self) -> None:
+        self._stop_read_aloud()
         p = self._player()
         from PySide6.QtMultimedia import QMediaPlayer
 
@@ -93,11 +98,65 @@ class NotePage(QWidget):
         playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
         self.play_btn.setIcon(icons.icon("pause" if playing else "play", color="#FFFFFF", size=14))
 
+    # ── Read Aloud (TTS) ───────────────────────────────────────────────────
+
+    def _toggle_read_aloud(self) -> None:
+        if self.tts.is_speaking():
+            self._stop_read_aloud()
+            return
+
+        if self.player is not None:
+            from PySide6.QtMultimedia import QMediaPlayer
+
+            if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+                self.player.pause()
+
+        note = self.store.get(self.note_id)
+        if not note or not note.get("notes"):
+            return
+
+        names = note.get("speakers") or {}
+        briefing = note_to_speech_briefing(note["notes"], names)
+        if not briefing:
+            return
+
+        langs = note.get("languages") or ["en"]
+        lang = langs[0] if langs else "en"
+
+        ok = self.tts.speak(briefing, lang=lang, on_finish=self._on_read_finish)
+        if ok:
+            self._update_read_btn(is_speaking=True)
+
+    def _stop_read_aloud(self) -> None:
+        if hasattr(self, "tts") and self.tts:
+            self.tts.stop()
+        self._update_read_btn(is_speaking=False)
+
+    def _on_read_finish(self) -> None:
+        self._update_read_btn(is_speaking=False)
+
+    def _update_read_btn(self, is_speaking: bool) -> None:
+        if getattr(self, "read_btn", None) is None:
+            return
+        if is_speaking:
+            self.read_btn.setText("Stop reading")
+            self.read_btn.setIcon(icons.icon("stop", color="#EF4444", size=15))
+            self.read_btn.setToolTip("Stop reading aloud")
+        else:
+            self.read_btn.setText("Read aloud")
+            self.read_btn.setIcon(icons.icon("volume", color=icons.ICON_MUTED, size=15))
+            self.read_btn.setToolTip("Read note briefing aloud")
+
+    def hideEvent(self, event) -> None:
+        self._stop_read_aloud()
+        super().hideEvent(event)
+
     # ── Page ───────────────────────────────────────────────────────────────
 
     def show_note(self, note_id: int) -> None:
         if self.player is not None and note_id != self.note_id:
             self.player.stop()
+        self._stop_read_aloud()
         self.note_id = note_id
         self.refresh()
 
@@ -109,7 +168,7 @@ class NotePage(QWidget):
         names = note["speakers"] or {}
         self.duration = note["duration"]
 
-        self.page.addWidget(button("All notes", "linkBtn", icon="back", on_click=self.back.emit), 0, Qt.AlignmentFlag.AlignLeft)
+        self.page.addWidget(button("All notes", "linkBtn", icon="back", on_click=lambda: (self._stop_read_aloud(), self.back.emit())), 0, Qt.AlignmentFlag.AlignLeft)
         top = QHBoxLayout()
         head = QVBoxLayout()
         head.setSpacing(4)
@@ -126,6 +185,12 @@ class NotePage(QWidget):
         meta.addStretch()
         head.addLayout(meta)
         top.addLayout(head, 1)
+        if note.get("notes"):
+            self.read_btn = button("Read aloud", icon="volume", on_click=self._toggle_read_aloud)
+            self.read_btn.setToolTip("Read note briefing aloud")
+            top.addWidget(self.read_btn, 0, Qt.AlignmentFlag.AlignBottom)
+        else:
+            self.read_btn = None
         top.addWidget(button("Copy as Markdown", icon="copy", on_click=self._copy), 0, Qt.AlignmentFlag.AlignBottom)
         top.addWidget(button("Export…", icon="download", on_click=self._export), 0, Qt.AlignmentFlag.AlignBottom)
         self.page.addLayout(top)
