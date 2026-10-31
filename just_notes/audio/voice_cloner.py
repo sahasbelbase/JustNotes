@@ -50,8 +50,8 @@ class SynthesisResult(tuple):
 def estimate_processing_time(text: str) -> float:
     """Estimate GPU synthesis time in seconds based on text length."""
     char_count = len((text or "").strip())
-    # ~1.8s setup/ref audio encode + ~0.075s per char on NVIDIA T4 GPU
-    return max(2.5, round(1.8 + char_count * 0.075, 1))
+    # Tesla T4 GPU takes ~1.8s base roundtrip + ~0.018s per char
+    return max(2.0, round(1.8 + char_count * 0.018, 1))
 
 
 def get_tts_cache_dir() -> Path:
