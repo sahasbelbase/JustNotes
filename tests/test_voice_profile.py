@@ -96,3 +96,34 @@ def test_build_voice_profile_rejects_inconsistent_takes(tmp_path):
     profile, err = build_voice_profile("Me", takes, mock_recognizer, base_dir=tmp_path)
     assert profile is None
     assert "did not sound alike" in err
+
+
+def test_load_voice_profile_from_just_talk_db(tmp_path, monkeypatch):
+    import sqlite3
+    from just_notes.audio import voice_profile
+
+    db_path = tmp_path / "history.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute("""
+        CREATE TABLE voice_profiles (
+            id TEXT, name TEXT, created_at TEXT, embedding BLOB, threshold REAL, sample_count INTEGER
+        )
+    """)
+    emb = np.random.randn(512).astype(np.float32)
+    con.execute(
+        "INSERT INTO voice_profiles VALUES (?, ?, ?, ?, ?, ?)",
+        ("id1", "Me", "2026-10-31T12:00:00", emb.tobytes(), 0.65, 3),
+    )
+    con.commit()
+    con.close()
+
+    monkeypatch.setattr(voice_profile, "voice_profile_dir", lambda: tmp_path / "nonexistent")
+    monkeypatch.setattr(voice_profile, "just_talk_voice_profile_dir", lambda: tmp_path / "nonexistent2")
+    monkeypatch.setattr(voice_profile, "_support_dir", lambda name: tmp_path)
+
+    loaded = VoiceProfile.load()
+    assert loaded is not None
+    assert loaded.name == "Me"
+    assert loaded.threshold == 0.65
+    assert len(loaded.embedding) == 512
+

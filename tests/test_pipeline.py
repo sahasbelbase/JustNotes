@@ -88,3 +88,15 @@ def test_only_turns_with_nepali_go_to_the_translator():
     english = writer.english(turns)
     assert [t["text"] for t in english] == ["Let's start.", "Ram updates the docs by Monday.", "ढोका बन्द गर्न नबिर्सिनू।"]
     assert writer._translator.seen == ["रामले मन्डेसम्म डकुमेन्टेसन अपडेट गर्ने।", "ढोका बन्द गर्न नबिर्सिनू।"]
+
+
+def test_notes_model_path_apple_intelligence(monkeypatch):
+    monkeypatch.setattr(pipeline, "is_apple_fm_available", lambda: True)
+    s = Settings(notes_model=pipeline.APPLE_MODEL_NAME)
+    assert pipeline.notes_model_path(s) == pipeline.Path(pipeline.APPLE_MODEL_NAME)
+
+    # When no GGUF is available and model is default (""), it falls back to Apple Intelligence
+    monkeypatch.setattr(pipeline, "model_home", lambda rel: pipeline.Path("/nonexistent"))
+    s_default = Settings(notes_model="")
+    assert pipeline.notes_model_path(s_default) == pipeline.Path(pipeline.APPLE_MODEL_NAME)
+

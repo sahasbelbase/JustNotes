@@ -146,7 +146,6 @@ class VoiceProfile:
             if p.exists():
                 try:
                     d = json.loads(p.read_text(encoding="utf-8"))
-                    # If this is JustTalk profile format with database profiles or clips
                     if "embedding" in d and isinstance(d["embedding"], list):
                         return cls(
                             name=d.get("name", "Me"),
@@ -159,6 +158,36 @@ class VoiceProfile:
                         )
                 except Exception:
                     continue
+
+        # If not found in JSON files, check Just Talk's sqlite database (read-only)
+        if not base_dir:
+            jt_db = _support_dir("JustTalk") / "history.db"
+            if jt_db.exists():
+                try:
+                    import sqlite3
+
+                    con = sqlite3.connect(f"file:{jt_db}?mode=ro", uri=True)
+                    cur = con.cursor()
+                    row = cur.execute(
+                        "SELECT name, created_at, embedding, threshold FROM voice_profiles WHERE name = 'Me' ORDER BY created_at DESC LIMIT 1"
+                    ).fetchone()
+                    con.close()
+                    if row:
+                        name, created_at, blob, thresh = row
+                        arr = np.frombuffer(blob, dtype=np.float32)
+                        if len(arr) == 512:
+                            return cls(
+                                name=name,
+                                version=1,
+                                updated=str(created_at),
+                                consistency=1.0,
+                                threshold=float(thresh) if thresh else DEFAULT_MATCH_THRESHOLD,
+                                embedding=arr.tolist(),
+                                clips={},
+                            )
+                except Exception:
+                    pass
+
         return None
 
     @classmethod

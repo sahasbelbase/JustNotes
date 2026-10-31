@@ -122,8 +122,12 @@ Evening of 2026-10-20 (this chat):
      - `ES2014a` (19.1 min): Apple-FM (29.61s, 11 notes, 0 dashes, 0 invented numbers) vs Gemma 4 E4B (67.89s, 14 notes, 0 dashes, 0 invented numbers).
      - `ES2004a` (17.5 min): Apple-FM (48.47s, 16 notes, 0 dashes, 0 invented numbers) vs Gemma 4 E4B (80.58s, 16 notes, 0 dashes, 0 invented numbers).
    - **Read Aloud Built**: Native on-device TTS using macOS `AVSpeechSynthesizer` in `just_notes/audio/tts.py` and wired into `just_notes/app/note_view.py`. Cleans markdown/timestamps, converts structured notes into a spoken briefing, coordinates playback with audio player, and stops cleanly when navigating away.
-6. Then the shared core package + shared voice profile, then Just Notes features (notes model choice, voice
-   setup screen), Nepali notes faithfulness test, packaging and release.
+6. **(DONE on 2026-10-31) Production Features & System Integration**:
+   - **Apple-FM App Integration**: Added `just_notes/notes/apple_fm.py` and `.swift` helper. Apple Intelligence (macOS 26+) appears in Settings notes model choices with 0 MB download and serves as default fallback when no GGUFs are present.
+   - **Shared Voice Profile**: `VoiceProfile.load()` automatically falls back to read-only queries against Just Talk's `history.db` (`voice_profiles` table). Users enrolled in Just Talk are instantly recognized in Just Notes without re-enrollment.
+   - **Call Audio Capture**: Added ScreenCaptureKit loopback helper `just_notes/audio/call_audio.swift` and `just_notes/audio/call_recorder.py`. Enabled "room_and_call" source in `recording.py` and mixed call stream with mic in `MicRecorder`.
+   - **OmniVoice Packaging & Memory Footprint**: Evaluated footprint. OmniVoice weights (3.3 GB) + PyTorch runtime require ~4.5 GB disk and ~3.5 GB RAM on MPS, with non-commercial CC-BY-NC license, making native macOS `AVSpeechSynthesizer` (0 MB, 0 RAM overhead, commercial-friendly) ideal for the default release, keeping OmniVoice as an optional add-on for custom voice cloning.
+7. Then packaging and release, and Nepali notes faithfulness test.
 
 ## Open decisions (Sahas's)
 - Notes model (or Apple's built-in model if step 2 goes well).
@@ -137,7 +141,7 @@ Evening of 2026-10-20 (this chat):
 - Just Talk: `tests/test_mac_shortcuts.py::test_mac_hotkey_monitor_dynamic_shift` fails on GitHub's Mac runner
   about half the time (timing), passes on re-run. Main's post-merge build is red because of it. Offered a test
   fix, not done.
-- Just Notes: all 121 unit tests pass (test_tts and note view read aloud added on 2026-10-31).
+- Just Notes: all 127 unit tests pass (Apple-FM, shared voice profile, and call audio recorder tests added on 2026-10-31).
 - Just Talk: `dist/JustTalk-macOS.dmg` is a stale tracked file from v2.0.1. It shows as modified after a local
   build. Never commit it.
 - Auto mode blocks an AI from merging pull requests: Sahas merges himself.

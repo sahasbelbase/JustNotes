@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLa
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ..paths import app_data_dir, model_home
+from ..notes.apple_fm import APPLE_MODEL_NAME, is_apple_fm_available
 from ..settings import NOTES_MODEL_PREFERENCE
 from . import icons
 from .widgets import Card, button, clear, dot, eyebrow, label
@@ -252,7 +253,10 @@ class SettingsPage(QWidget):
             path = model_home(f"local-ai/{name}") / "local-ai" / name
             if path.exists():
                 folder_models.append((name, name.replace(".gguf", "").replace("-", " ")))
-        options = [("", "Best available (picked from tests)")] + folder_models
+        options = [("", "Best available (picked from tests)")]
+        if is_apple_fm_available():
+            options.append((APPLE_MODEL_NAME, "Apple Intelligence (macOS built-in, 0 MB)"))
+        options.extend(folder_models)
         card.box.addWidget(_row("Notes model", self._combo(options, self.settings.notes_model, lambda v: self._save(notes_model=v)),
                                 "Runs on this Mac. Which model writes the best notes is being measured on real meetings."))
         card.box.addWidget(_row("Notes include", label("A short summary, decisions, action items (who, what, by when) and key points")))

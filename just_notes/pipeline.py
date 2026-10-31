@@ -26,6 +26,7 @@ from .ai.local_model import LocalModel
 from .live import SAMPLE_RATE, Line
 from .stt.mixed import MIXED_TRANSLATE_MAX_WORDS
 from .text.scoring import has_devanagari
+from .notes.apple_fm import APPLE_MODEL_NAME, AppleModel, is_apple_fm_available
 from .notes.numbers import numbers_and_dates
 from .notes.summarize import NotesError, NotesModel, extras, summarize
 from .paths import app_data_dir, model_home
@@ -51,10 +52,17 @@ def save_audio(note_id: int, audio: np.ndarray) -> Path:
 
 def notes_model_path(settings: Settings) -> Optional[Path]:
     """The chosen notes model, else the first preferred one on this Mac (own models, then Just Talk's)."""
+    if settings.notes_model == APPLE_MODEL_NAME:
+        return Path(APPLE_MODEL_NAME) if is_apple_fm_available() else None
+
     for name in ([settings.notes_model] if settings.notes_model else []) + list(NOTES_MODEL_PREFERENCE):
         path = model_home(f"local-ai/{name}") / "local-ai" / name
         if path.exists():
             return path
+
+    if not settings.notes_model and is_apple_fm_available():
+        return Path(APPLE_MODEL_NAME)
+
     return None
 
 
@@ -65,7 +73,7 @@ class NotesWriter:
     IDLE_SEC = 600
 
     def __init__(self):
-        self._model: Optional[NotesModel] = None
+        self._model: Optional[object] = None
         self._translator: Optional[LocalModel] = None
         self._lock = threading.Lock()
         self._last_used = 0.0
@@ -73,13 +81,19 @@ class NotesWriter:
     def write(self, path: Path, transcript: List[dict]) -> tuple:
         """(notes, model file name)."""
         with self._lock:
-            if self._model is None or self._model.path != path:
+            if self._model is None or getattr(self._model, "path", None) != path:
+                if self._model is not None and hasattr(self._model, "close"):
+                    self._model.close()
                 self._model = None
-                self._model = NotesModel(path)
+                if str(path) == APPLE_MODEL_NAME:
+                    self._model = AppleModel()
+                else:
+                    self._model = NotesModel(path)
             self._last_used = time.time()
             english = self.english(transcript)
+            mode = "chunked" if str(path) == APPLE_MODEL_NAME else "single"
             try:
-                data = summarize(self._model, english).data
+                data = summarize(self._model, english, mode=mode).data
             except ValueError as e:  # longer than one call can read: read it in parts
                 if "doesn't fit" not in str(e):
                     raise
@@ -112,9 +126,12 @@ class NotesWriter:
 
     def unload_if_idle(self) -> None:
         with self._lock:
-            if time.time() - self._last_used > self.IDLE_SEC:
+            if self._model is not None and time.time() - self._last_used > self.IDLE_SEC:
+                if hasattr(self._model, "close"):
+                    self._model.close()
                 self._model = None
-                self._translator = None
+                if self._translator is not None:
+                    self._translator = None
 
 
 def sentence_runs(text: str, max_words: int = MIXED_TRANSLATE_MAX_WORDS) -> List[str]:
