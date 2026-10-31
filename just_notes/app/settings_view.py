@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLa
 from ..paths import app_data_dir, model_home
 from ..settings import NOTES_MODEL_PREFERENCE
 from . import icons
-from .widgets import Card, button, dot, eyebrow, label
+from .widgets import Card, button, clear, dot, eyebrow, label
 
 VERSION = "0.1.0"
 
@@ -78,7 +78,11 @@ class SettingsPage(QWidget):
         self.group.setExclusive(True)
         sections = [
             ("App", [("General", "home", self._general)]),
-            ("Recording", [("Microphone and calls", "mic", self._audio), ("Languages and speech", "language", self._languages)]),
+            ("Recording", [
+                ("Microphone and calls", "mic", self._audio),
+                ("Voice profile", "soundwave", self._voice_profile),
+                ("Languages and speech", "language", self._languages),
+            ]),
             ("Notes", [("Note writing", "sparkles", self._writing), ("Privacy", "lock", self._privacy)]),
             ("Models", [("Downloads", "memory", self._downloads)]),
             ("", [("About", "refresh", self._about)]),
@@ -170,6 +174,63 @@ class SettingsPage(QWidget):
                                                               self.settings.keep_audio, lambda v: self._save(keep_audio=v)),
                                 "With the audio kept, tapping a time in the notes plays that moment."))
         box.addWidget(card)
+
+    def _voice_profile(self, box) -> None:
+        card = Card()
+        self._populate_voice_card(card)
+        box.addWidget(card)
+
+    def _populate_voice_card(self, card: Card) -> None:
+        from ..audio.voice_profile import VoiceProfile
+
+        clear(card.box)
+        profile = VoiceProfile.load()
+
+        if profile:
+            card.box.addWidget(
+                _row("Enrolled voice", _status(f"Active · {profile.name}"),
+                     f"Consistency {profile.consistency:.2f} · Match threshold {profile.threshold:.2f}")
+            )
+            card.box.addWidget(
+                _row("Reference clips", label(f"{len(profile.clips)} reference clips saved in application data.", "helpText"))
+            )
+            btn_box = QHBoxLayout()
+            btn_box.setSpacing(10)
+            re_enroll = button("Re-enroll voice", on_click=lambda: self._open_enrollment(card))
+            btn_box.addWidget(re_enroll)
+
+            del_btn = QPushButton("Delete profile")
+            del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            del_btn.setStyleSheet("color: #DC2626; border: 1px solid rgba(220,38,38,0.3); border-radius: 6px; padding: 4px 10px;")
+
+            def _delete():
+                VoiceProfile.delete()
+                self._populate_voice_card(card)
+
+            del_btn.clicked.connect(_delete)
+            btn_box.addWidget(del_btn)
+            btn_box.addStretch()
+            card.box.addWidget(_row("Actions", btn_box))
+        else:
+            card.box.addWidget(
+                _row("Enrolled voice", _status("Not enrolled yet", ok=False),
+                     "Enroll your voice in ~30 seconds across 3 short phrases (English, Nepali, mixed).")
+            )
+            card.box.addWidget(
+                _row("What this does", label(
+                    "Just Notes will recognize your voice in meetings, label your turns with your name, "
+                    "and clean edge click artifacts automatically.", wrap=True))
+            )
+            enroll_btn = button("Enroll your voice", on_click=lambda: self._open_enrollment(card))
+            card.box.addWidget(_row("Action", enroll_btn))
+
+    def _open_enrollment(self, card: Card) -> None:
+        from .voice_enroll_dialog import VoiceEnrollDialog
+
+        _, _, recognizer = self.engines.get()
+        dlg = VoiceEnrollDialog(recognizer=recognizer, parent=self)
+        dlg.enrolled.connect(lambda _: self._populate_voice_card(card))
+        dlg.exec()
 
     def _languages(self, box) -> None:
         card = Card()

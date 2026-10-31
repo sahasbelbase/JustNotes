@@ -167,8 +167,22 @@ class RecordingPage(QWidget):
             return
         kriti, english, recognizer = self.engines.get()
         lang = self.settings.language
-        self.live = LiveTranscriber(kriti if lang != "en" else None, english if lang != "ne" else None,
-                                    Speakers(recognizer) if recognizer else None, lang)
+        from ..audio.voice_profile import VoiceProfile
+
+        profile = VoiceProfile.load()
+        speakers = None
+        if recognizer:
+            speakers = Speakers(
+                recognizer,
+                enrolled_name=profile.name if profile else "",
+                enrolled_emb=profile.embedding_array if profile else None,
+            )
+        self.live = LiveTranscriber(
+            kriti if lang != "en" else None,
+            english if lang != "ne" else None,
+            speakers,
+            lang,
+        )
         self.mic = MicRecorder()
         try:
             self.mic.start()

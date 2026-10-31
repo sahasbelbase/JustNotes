@@ -32,6 +32,21 @@ def test_voices_become_speakers_in_order_and_crumbs_join_the_closest():
     assert names["S1"] == "S1" and names["S2"] == "S2" and names["S3"] in ("S1", "S2")
 
 
+def test_speakers_recognize_enrolled_voice_profile():
+    # Vector matching Voice 1 (round(piece[0]*10)%4 == 1)
+    enrolled_emb = np.zeros(4, np.float32)
+    enrolled_emb[1] = 1.0
+
+    sp = live.Speakers(Voices(), enrolled_name="Me", enrolled_emb=enrolled_emb)
+    for _ in range(5):
+        sp.assign(_piece(1))
+        sp.assign(_piece(2))
+
+    names = sp.final_names()
+    assert names["S1"] == "Me"
+    assert names["S2"] == "S2"
+
+
 def test_lines_join_into_turns_per_speaker():
     lines = [live.Line(0, 2, "Hello", "en", "S1"), live.Line(2.5, 4, "everyone.", "en", "S1"),
              live.Line(4.2, 6, "नमस्ते", "ne", "S2"), live.Line(9, 10, "Okay", "en", "S2"), live.Line(10.5, 11, "छ", "ne", "S2")]

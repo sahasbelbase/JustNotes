@@ -54,9 +54,17 @@ class Line:
 class Speakers:
     """Online clustering of voice embeddings into S1, S2, ... in order of first appearance."""
 
-    def __init__(self, recognizer, threshold: float = SAME_SPEAKER):
+    def __init__(
+        self,
+        recognizer,
+        threshold: float = SAME_SPEAKER,
+        enrolled_name: str = "",
+        enrolled_emb: Optional[np.ndarray] = None,
+    ):
         self.recognizer = recognizer
         self.threshold = threshold
+        self.enrolled_name = enrolled_name
+        self.enrolled_emb = enrolled_emb
         self.centroids: List[np.ndarray] = []
         self.counts: List[int] = []
         self.seconds: List[tuple] = []  # (group, seconds) per stretch
@@ -83,7 +91,7 @@ class Speakers:
 
     def final_names(self) -> dict:
         """{"S3": "S1", ...}: groups with less than SMALL_GROUP of the talking folded into the closest
-        bigger voice, then renumbered in order of first appearance."""
+        bigger voice, then renumbered in order of first appearance. Matches enrolled voice profile if present."""
         talk = [0.0] * len(self.centroids)
         for i, secs in self.seconds:
             talk[i] += secs
@@ -95,7 +103,24 @@ class Speakers:
         for i in range(len(talk)):
             if target[i] not in order:
                 order.append(target[i])
-        return {f"S{i + 1}": f"S{order.index(target[i]) + 1}" for i in range(len(talk))}
+
+        # Match primary centroids against enrolled user voice profile
+        enrolled_target = None
+        if self.enrolled_emb is not None and len(self.enrolled_emb) > 0 and unit:
+            enr_norm = self.enrolled_emb / np.linalg.norm(self.enrolled_emb)
+            if len(enr_norm) == len(unit[0]):
+                sims = [float(np.dot(unit[b], enr_norm)) for b in order]
+                if sims and max(sims) >= self.threshold:
+                    enrolled_target = order[int(np.argmax(sims))]
+
+        mapping = {}
+        for i in range(len(talk)):
+            tgt = target[i]
+            if enrolled_target is not None and tgt == enrolled_target:
+                mapping[f"S{i + 1}"] = self.enrolled_name or "Me"
+            else:
+                mapping[f"S{i + 1}"] = f"S{order.index(tgt) + 1}"
+        return mapping
 
 
 class WhisperEnglish:

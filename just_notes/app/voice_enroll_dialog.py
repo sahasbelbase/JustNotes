@@ -1,0 +1,279 @@
+"""Voice enrollment dialog: record 3 short phrases (~30 seconds) to build a voice profile.
+
+The voice profile enables:
+- Automatic speaker diarization (tagging "Me" during meetings)
+- Clean, click-free audio takes (edge fades remove spacebar/mouse clicks)
+- Future zero-shot read-aloud references (OmniVoice)
+"""
+
+from __future__ import annotations
+
+import io
+import sys
+import threading
+import time
+import wave
+from typing import Dict, List, Optional
+
+import numpy as np
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..audio.speaker_recognizer import SpeakerRecognizer
+from ..audio.voice_profile import (
+    ENROLLMENT_PHRASES,
+    SAMPLE_RATE,
+    VoiceProfile,
+    build_voice_profile,
+    clean_take_audio,
+)
+from ..recorder import MicRecorder
+from . import icons
+from .widgets import Card, button, dot, eyebrow, label
+
+
+class VoiceEnrollDialog(QDialog):
+    enrolled = Signal(object)  # emits VoiceProfile on success
+
+    def __init__(self, recognizer: Optional[SpeakerRecognizer] = None, parent=None):
+        super().__init__(parent)
+        self.recognizer = recognizer or SpeakerRecognizer()
+        self.mic: Optional[MicRecorder] = None
+        self.step_idx = 0
+        self.takes: Dict[str, np.ndarray] = {}  # pid -> raw audio
+        self.is_recording = False
+        self._start_time = 0.0
+
+        self.setWindowTitle("Enroll your voice")
+        self.setMinimumWidth(560)
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(14)
+
+        # Header
+        header = QHBoxLayout()
+        header.addWidget(label("Voice Enrollment", size=18, bold=True))
+        header.addStretch()
+        self.step_badge = label("Step 1 of 3", "helpText")
+        header.addWidget(self.step_badge)
+        layout.addLayout(header)
+
+        layout.addWidget(
+            label(
+                "Read each short sentence clearly. Just Notes learns your voice so it knows "
+                "when you are speaking in meetings and can read notes in your voice.",
+                "helpText",
+                wrap=True,
+            )
+        )
+
+        # Name row
+        name_box = QHBoxLayout()
+        name_box.addWidget(label("Your name / label:", bold=True))
+        self.name_input = QLineEdit("Me")
+        self.name_input.setPlaceholderText("Me")
+        self.name_input.setMaximumWidth(200)
+        name_box.addWidget(self.name_input)
+        name_box.addStretch()
+        layout.addLayout(name_box)
+
+        # Active phrase card
+        self.card = Card()
+        self.phrase_title = label("", size=14, bold=True)
+        self.card.box.addWidget(self.phrase_title)
+
+        self.phrase_text = label("", size=16, wrap=True)
+        self.phrase_text.setStyleSheet(
+            "padding: 16px; border-radius: 8px; background: rgba(127,127,127,0.08); font-size: 15px; line-height: 1.4;"
+        )
+        self.card.box.addWidget(self.phrase_text)
+
+        # Audio level meter
+        self.meter = QProgressBar()
+        self.meter.setRange(0, 100)
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(6)
+        self.meter.setStyleSheet(
+            "QProgressBar { border: none; background: rgba(127,127,127,0.15); border-radius: 3px; } "
+            "QProgressBar::chunk { background: #2563EB; border-radius: 3px; }"
+        )
+        self.card.box.addWidget(self.meter)
+
+        # Status and timer
+        self.status_lbl = label("Ready to record", "helpText")
+        self.card.box.addWidget(self.status_lbl)
+
+        layout.addWidget(self.card)
+
+        # Action controls
+        ctrl_row = QHBoxLayout()
+        self.record_btn = QPushButton("  Start Recording")
+        self.record_btn.setIcon(icons.icon("mic", size=15))
+        self.record_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.record_btn.clicked.connect(self._toggle_record)
+        ctrl_row.addWidget(self.record_btn)
+
+        self.play_btn = QPushButton("  Listen back")
+        self.play_btn.setIcon(icons.icon("play", size=15))
+        self.play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_btn.setEnabled(False)
+        self.play_btn.clicked.connect(self._play_take)
+        ctrl_row.addWidget(self.play_btn)
+
+        ctrl_row.addStretch()
+
+        self.next_btn = QPushButton("Next phrase  ")
+        self.next_btn.setIcon(icons.icon("chevron-right", size=15))
+        self.next_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.setEnabled(False)
+        self.next_btn.clicked.connect(self._on_next)
+        ctrl_row.addWidget(self.next_btn)
+
+        layout.addLayout(ctrl_row)
+
+        # Cancel / Bottom
+        bottom = QHBoxLayout()
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.clicked.connect(self.reject)
+        bottom.addStretch()
+        bottom.addWidget(self.cancel_btn)
+        layout.addLayout(bottom)
+
+        # Timer for polling audio meter
+        self.timer = QTimer(self)
+        self.timer.setInterval(60)
+        self.timer.timeout.connect(self._poll_mic)
+
+        self._show_step(0)
+
+    def _show_step(self, idx: int) -> None:
+        self.step_idx = idx
+        phrase = ENROLLMENT_PHRASES[idx]
+        self.step_badge.setText(f"Step {idx + 1} of {len(ENROLLMENT_PHRASES)}")
+        self.phrase_title.setText(phrase["title"])
+        self.phrase_text.setText(f"“{phrase['text']}”")
+
+        has_take = phrase["id"] in self.takes
+        self.play_btn.setEnabled(has_take)
+        self.next_btn.setEnabled(has_take)
+        if idx == len(ENROLLMENT_PHRASES) - 1 and has_take:
+            self.next_btn.setText("Save profile")
+        else:
+            self.next_btn.setText("Next phrase  ")
+
+        self.status_lbl.setText("Recorded." if has_take else "Press 'Start Recording' and speak.")
+        self.meter.setValue(0)
+
+    def _toggle_record(self) -> None:
+        if not self.is_recording:
+            # Start
+            self.mic = MicRecorder()
+            try:
+                self.mic.start()
+            except Exception as e:
+                self.status_lbl.setText(f"Could not access microphone: {e}")
+                return
+            self.is_recording = True
+            self._start_time = time.time()
+            self.record_btn.setText("  Stop Recording")
+            self.record_btn.setIcon(icons.icon("stop", size=15))
+            self.play_btn.setEnabled(False)
+            self.next_btn.setEnabled(False)
+            self.status_lbl.setText("Listening… (press Stop when done)")
+            self.timer.start()
+        else:
+            # Stop
+            self.timer.stop()
+            self.is_recording = False
+            self.record_btn.setText("  Re-record")
+            self.record_btn.setIcon(icons.icon("mic", size=15))
+            raw = self.mic.stop() if self.mic else np.zeros(0, dtype=np.float32)
+            self.meter.setValue(0)
+
+            phrase = ENROLLMENT_PHRASES[self.step_idx]
+            cleaned = clean_take_audio(raw)
+            sec = len(cleaned) / SAMPLE_RATE
+
+            if sec < 1.0:
+                self.status_lbl.setText("Recording was too short. Please speak the phrase again.")
+                self.play_btn.setEnabled(False)
+                self.next_btn.setEnabled(False)
+                return
+
+            self.takes[phrase["id"]] = raw
+            self.status_lbl.setText(f"Recorded ({sec:.1f} s). Listen back or proceed.")
+            self.play_btn.setEnabled(True)
+            self.next_btn.setEnabled(True)
+
+            if self.step_idx == len(ENROLLMENT_PHRASES) - 1:
+                self.next_btn.setText("Save profile")
+
+    def _poll_mic(self) -> None:
+        if not self.is_recording or not self.mic:
+            return
+        db = self.mic.level_db
+        # Map -60dB..-10dB to 0..100
+        val = int(max(0.0, min(100.0, (db + 60.0) * 2.0)))
+        self.meter.setValue(val)
+        dur = time.time() - self._start_time
+        self.status_lbl.setText(f"Recording… {dur:.1f} s")
+
+    def _play_take(self) -> None:
+        phrase = ENROLLMENT_PHRASES[self.step_idx]
+        raw = self.takes.get(phrase["id"])
+        if raw is None:
+            return
+
+        def _play_thread():
+            try:
+                import sounddevice as sd
+
+                cleaned = clean_take_audio(raw)
+                sd.play(cleaned, samplerate=SAMPLE_RATE)
+                sd.wait()
+            except Exception as e:
+                print(f"[VoiceEnroll] Playback error: {e}", file=sys.stderr)
+
+        threading.Thread(target=_play_thread, daemon=True).start()
+
+    def _on_next(self) -> None:
+        if self.step_idx < len(ENROLLMENT_PHRASES) - 1:
+            self._show_step(self.step_idx + 1)
+        else:
+            self._save_profile()
+
+    def _save_profile(self) -> None:
+        self.status_lbl.setText("Calculating voice embedding…")
+        self.next_btn.setEnabled(False)
+        self.record_btn.setEnabled(False)
+
+        name = self.name_input.text().strip() or "Me"
+        profile, err = build_voice_profile(name, self.takes, self.recognizer)
+
+        if profile is None:
+            self.status_lbl.setText(f"Enrollment failed: {err}")
+            self.record_btn.setEnabled(True)
+            self.next_btn.setEnabled(True)
+            return
+
+        self.enrolled.emit(profile)
+        self.accept()
+
+    def reject(self) -> None:
+        self.timer.stop()
+        if self.is_recording and self.mic:
+            self.mic.stop()
+        super().reject()
