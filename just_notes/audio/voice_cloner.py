@@ -54,6 +54,40 @@ def estimate_processing_time(text: str) -> float:
     return max(2.0, round(1.8 + char_count * 0.018, 1))
 
 
+def split_text_into_sentences(text: str) -> list[str]:
+    """Split text into natural spoken sentence chunks."""
+    t = (text or "").strip()
+    if not t:
+        return []
+    raw_parts = re.split(r"([।\.!\?]+|\n+)", t)
+    sentences = []
+    curr = ""
+    for part in raw_parts:
+        curr += part
+        if re.search(r"[।\.!\?]+|\n+", part):
+            s = curr.strip()
+            if s:
+                sentences.append(s)
+            curr = ""
+    if curr.strip():
+        sentences.append(curr.strip())
+    # Merge tiny fragments (< 25 chars) with preceding sentence if possible
+    merged: list[str] = []
+    for s in sentences:
+        if merged and len(merged[-1]) < 25 and (len(merged[-1]) + len(s) < 140):
+            merged[-1] = merged[-1] + " " + s
+        else:
+            merged.append(s)
+    return merged or [t]
+
+
+_REMOTE_ENROLLED_SPEAKERS: set[tuple[str, str]] = set()
+
+
+def clear_enrolled_speakers_cache() -> None:
+    _REMOTE_ENROLLED_SPEAKERS.clear()
+
+
 def get_tts_cache_dir() -> Path:
     """Directory where synthesized audio is cached."""
     p = app_data_dir() / "tts_cache"
@@ -87,7 +121,11 @@ def test_remote_server(server_url: str, timeout: float = 6.0) -> Tuple[bool, str
             if resp.status == 200:
                 try:
                     payload = json.loads(resp.read().decode("utf-8"))
-                    device = payload.get("device") or payload.get("gpu_name") or "Ready"
+                    device = payload.get("gpu_name") or payload.get("device") or payload.get("model") or "Ready"
+                    cached = payload.get("cached_speakers") or []
+                    for spk in cached:
+                        if isinstance(spk, str):
+                            _REMOTE_ENROLLED_SPEAKERS.add((norm_url, spk))
                     return True, f"Online ({device})"
                 except Exception:
                     return True, "Online"
@@ -109,6 +147,8 @@ def generate_remote(
     timeout: float = 90.0,
     progress_cb: Optional[Callable[[int, Optional[int]], None]] = None,
     use_cache: bool = True,
+    num_step: int = 16,
+    speed: float = 1.0,
 ) -> SynthesisResult:
     """
     Send text and enrolled reference audio to the Kaggle / Cloud GPU server.
@@ -145,7 +185,7 @@ def generate_remote(
     # Check local cache first for instant playback
     import hashlib
     clean_text = text.strip()
-    cache_key = hashlib.sha256(f"{clean_text}|{lang}|{profile.updated}|{ref_pid}".encode("utf-8")).hexdigest()[:16]
+    cache_key = hashlib.sha256(f"{clean_text}|{lang}|{profile.updated}|{ref_pid}|{speed}".encode("utf-8")).hexdigest()[:16]
     cache_file = get_tts_cache_dir() / f"{cache_key}.wav"
     if use_cache and cache_file.exists():
         audio = read_take_wav(cache_file)
@@ -165,27 +205,32 @@ def generate_remote(
         return SynthesisResult(None, f"Failed to read reference audio: {e}", {})
 
     ref_text = DEFAULT_REF_TEXTS.get(ref_pid, DEFAULT_REF_TEXTS["en"])
+    speaker_key = f"{ref_pid}_{getattr(profile, 'updated', 'v1')}".replace(" ", "_").replace(":", "_")
 
-    payload_data = {
-        "text": text,
-        "language": lang,
-        "ref_audio_b64": base64.b64encode(ref_wav_bytes).decode("ascii"),
-        "ref_text": ref_text,
-    }
-    post_data = json.dumps(payload_data).encode("utf-8")
+    def _execute_req(include_ref_audio: bool):
+        payload_data = {
+            "text": text,
+            "language": lang,
+            "speaker_id": speaker_key,
+            "num_step": num_step,
+            "speed": speed,
+        }
+        if include_ref_audio:
+            payload_data["ref_audio_b64"] = base64.b64encode(ref_wav_bytes).decode("ascii")
+            payload_data["ref_text"] = ref_text
 
-    clone_url = f"{norm_url}/clone_voice"
-    req = urllib.request.Request(
-        clone_url,
-        data=post_data,
-        headers={
-            "User-Agent": "JustNotes/1.0",
-            "Content-Type": "application/json",
-            "Accept": "audio/wav, application/json",
-        },
-    )
+        post_data = json.dumps(payload_data).encode("utf-8")
+        clone_url = f"{norm_url}/clone_voice"
+        req = urllib.request.Request(
+            clone_url,
+            data=post_data,
+            headers={
+                "User-Agent": "JustNotes/1.0",
+                "Content-Type": "application/json",
+                "Accept": "audio/wav, application/json",
+            },
+        )
 
-    try:
         import time
         start_time = time.time()
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -220,29 +265,22 @@ def generate_remote(
                     pass
 
             if not wav_bytes:
-                return SynthesisResult(None, "Server did not return valid audio data", {})
+                return None, "Server did not return valid audio data", {}
 
             # Parse WAV bytes into float32 numpy array
             import wave
-            try:
-                with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
-                    n_channels = wf.getnchannels()
-                    sampwidth = wf.getsampwidth()
-                    frames = wf.readframes(wf.getnframes())
-                    if sampwidth == 2:
-                        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-                    elif sampwidth == 4:
-                        audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
-                    else:
-                        audio = np.frombuffer(frames, dtype=np.uint8).astype(np.float32) / 128.0 - 1.0
-                    if n_channels > 1:
-                        audio = audio.reshape(-1, n_channels).mean(axis=-1)
-            except Exception:
-                import scipy.io.wavfile
-                sr, data = scipy.io.wavfile.read(io.BytesIO(wav_bytes))
-                if data.dtype == np.int16:
+            with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+                nchannels = w.getnchannels()
+                sampwidth = w.getsampwidth()
+                framerate = w.getframerate()
+                nframes = w.getnframes()
+                raw_frames = w.readframes(nframes)
+
+                if sampwidth == 2:
+                    data = np.frombuffer(raw_frames, dtype=np.int16)
                     audio = data.astype(np.float32) / 32768.0
-                elif data.dtype == np.int32:
+                elif sampwidth == 4:
+                    data = np.frombuffer(raw_frames, dtype=np.int32)
                     audio = data.astype(np.float32) / 2147483648.0
                 else:
                     audio = data.astype(np.float32)
@@ -267,9 +305,25 @@ def generate_remote(
                 "audio_duration_s": round(dur, 2),
                 "speed_ratio": round(ratio, 2),
             }
-            return SynthesisResult(audio, None, stats)
+            return audio, None, stats
 
+    is_enrolled = (norm_url, speaker_key) in _REMOTE_ENROLLED_SPEAKERS
+    try:
+        audio, err, stats = _execute_req(include_ref_audio=not is_enrolled)
+        if audio is not None:
+            _REMOTE_ENROLLED_SPEAKERS.add((norm_url, speaker_key))
+            return SynthesisResult(audio, None, stats)
+        return SynthesisResult(None, err or "Synthesis failed", {})
     except urllib.error.HTTPError as e:
+        if is_enrolled and e.code in (400, 422):
+            _REMOTE_ENROLLED_SPEAKERS.discard((norm_url, speaker_key))
+            try:
+                audio, err, stats = _execute_req(include_ref_audio=True)
+                if audio is not None:
+                    _REMOTE_ENROLLED_SPEAKERS.add((norm_url, speaker_key))
+                    return SynthesisResult(audio, None, stats)
+            except Exception:
+                pass
         try:
             err_body = e.read().decode("utf-8", errors="replace")
             err_json = json.loads(err_body)

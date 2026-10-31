@@ -34,6 +34,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
+from typing import Optional
 from omnivoice import OmniVoice
 
 CHANNEL = os.environ.get("JUSTNOTES_CHANNEL", "justnotes_voice_sahas")
@@ -72,8 +73,11 @@ LANG_MAP = {
 class CloneRequest(BaseModel):
     text: str
     language: str = "en"
-    ref_audio_b64: str
+    ref_audio_b64: Optional[str] = None
     ref_text: str = ""
+    speaker_id: Optional[str] = None
+    num_step: int = 16
+    speed: float = 1.0
 
 
 @app.get("/")
@@ -86,6 +90,8 @@ def health():
         "device": DEVICE,
         "cuda_available": torch.cuda.is_available(),
         "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU",
+        "cached_speakers": list(prompt_cache.keys()),
+        "default_num_step": 16,
     }
 
 
@@ -95,38 +101,60 @@ def clone_voice(req: CloneRequest):
     if not text:
         raise HTTPException(status_code=400, detail="Text cannot be empty")
 
-    try:
-        ref_bytes = base64.b64decode(req.ref_audio_b64)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid base64 audio: {e}")
+    speaker_key = req.speaker_id or "default"
+    prompt = None
 
-    ref_hash = hash(ref_bytes)
-    if ref_hash in prompt_cache:
-        prompt = prompt_cache[ref_hash]
-    else:
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp.write(ref_bytes)
-            tmp_path = tmp.name
-
+    if req.ref_audio_b64:
         try:
-            prompt = model.create_voice_clone_prompt(
-                ref_audio=tmp_path,
-                ref_text=req.ref_text or "Reference voice audio sample",
-            )
-            prompt_cache[ref_hash] = prompt
-        finally:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+            ref_bytes = base64.b64decode(req.ref_audio_b64)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid base64 audio: {e}")
+
+        ref_hash = hash(ref_bytes)
+        if ref_hash in prompt_cache:
+            prompt = prompt_cache[ref_hash]
+            prompt_cache[speaker_key] = prompt
+        else:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp.write(ref_bytes)
+                tmp_path = tmp.name
+
+            try:
+                prompt = model.create_voice_clone_prompt(
+                    ref_audio=tmp_path,
+                    ref_text=req.ref_text or "Reference voice audio sample",
+                )
+                prompt_cache[ref_hash] = prompt
+                prompt_cache[speaker_key] = prompt
+            finally:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+    elif speaker_key in prompt_cache:
+        prompt = prompt_cache[speaker_key]
+    elif prompt_cache:
+        # Fallback to the first available cached prompt
+        prompt = next(iter(prompt_cache.values()))
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Speaker '{speaker_key}' not enrolled yet. Please provide ref_audio_b64 on the first request.",
+        )
 
     omni_lang = LANG_MAP.get(req.language, "en")
 
     torch.manual_seed(0)
     with torch.inference_mode():
-        audio = model.generate(
-            text=text,
-            language=omni_lang,
-            voice_clone_prompt=prompt,
-        )[0]
+        kwargs = {
+            "text": text,
+            "language": omni_lang,
+            "voice_clone_prompt": prompt,
+            "num_step": max(12, min(40, req.num_step)),
+            "speed": max(0.5, min(2.0, req.speed)),
+        }
+        try:
+            audio = model.generate(**kwargs)[0]
+        except TypeError:
+            audio = model.generate(text=text, language=omni_lang, voice_clone_prompt=prompt)[0]
 
     if DEVICE == "cuda":
         torch.cuda.synchronize()

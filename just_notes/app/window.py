@@ -746,8 +746,93 @@ class VoicePage(QWidget):
                 return
 
             import time
-            from ..audio.voice_cloner import estimate_processing_time, generate_remote
+            from ..audio.voice_cloner import estimate_processing_time, generate_remote, split_text_into_sentences
 
+            speed = float(self.speed_selector.current) if hasattr(self, "speed_selector") else 1.0
+            sentences = split_text_into_sentences(text)
+
+            if len(sentences) > 1:
+                # Multi-sentence streaming pipeline: play first sentence immediately while generating the next
+                self.tts_status.setText(f"Streaming (1/{len(sentences)})…")
+                self.tts_play_btn.setEnabled(False)
+                self.tts_play_btn.setText("Speaking…")
+                self.tts_play_btn.setIcon(icons.icon("soundwave", size=14))
+                self._is_speaking_tts = True
+                self.tts_progress_bar.setValue(10)
+                self.tts_progress_bar.setVisible(True)
+                self.tts_metrics_lbl.setText(f"🎙️ Generating first sentence… (1/{len(sentences)})")
+
+                def _stream_worker():
+                    import queue
+                    import sounddevice as sd
+                    sr = int(24000 * speed)
+                    q = queue.Queue(maxsize=2)
+                    collected = []
+                    total_bytes = 0
+                    t_start = time.time()
+
+                    def _producer():
+                        for idx, s in enumerate(sentences):
+                            if not self._is_speaking_tts:
+                                break
+                            res = generate_remote(
+                                server_url,
+                                s,
+                                lang=lang,
+                                profile=profile,
+                                num_step=16,
+                                speed=speed,
+                            )
+                            q.put((idx, s, res))
+                        q.put(None)
+
+                    threading.Thread(target=_producer, daemon=True).start()
+
+                    while self._is_speaking_tts:
+                        try:
+                            item = q.get(timeout=60)
+                        except queue.Empty:
+                            break
+                        if item is None or not self._is_speaking_tts:
+                            break
+                        idx, s, res = item
+                        audio = res[0]
+                        stats = getattr(res, "stats", {})
+                        if audio is not None and len(audio) > 0:
+                            collected.append(audio)
+                            total_bytes += stats.get("bytes_downloaded", 0)
+                            self._last_generated_audio = np.concatenate(collected)
+
+                            pct = int(((idx + 1) / len(sentences)) * 100)
+                            def _on_play(i=idx, text_chunk=s, p=pct):
+                                self.tts_status.setText(f"Speaking ({i + 1}/{len(sentences)})…")
+                                self.tts_metrics_lbl.setText(f"🎙️ Speaking ({i + 1}/{len(sentences)}): \"{text_chunk[:40]}…\"")
+                                self.tts_progress_bar.setValue(p)
+                                self.export_wav_btn.setEnabled(True)
+                            QTimer.singleShot(0, _on_play)
+
+                            sd.play(audio, samplerate=sr)
+                            sd.wait()
+
+                    def _stream_finish():
+                        self._is_speaking_tts = False
+                        self.tts_play_btn.setEnabled(True)
+                        self.tts_play_btn.setText("Speak text")
+                        self.tts_play_btn.setIcon(icons.icon("play", size=14))
+                        self.tts_status.setText("Finished")
+                        QTimer.singleShot(2500, lambda: self.tts_progress_bar.setVisible(False))
+                        if collected:
+                            tot_dur = sum(len(a) for a in collected) / 24000.0
+                            tot_time = round(time.time() - t_start, 2)
+                            self.tts_metrics_lbl.setText(
+                                f"✅ Streamed {len(collected)} sentences ({tot_dur:.1f}s audio in {tot_time}s · {total_bytes/1024.0:.1f} KB)"
+                            )
+                    QTimer.singleShot(0, _stream_finish)
+
+                threading.Thread(target=_stream_worker, daemon=True).start()
+                return
+
+            # Single-sentence generation
             est_time = estimate_processing_time(text)
             start_time = time.time()
 
@@ -795,6 +880,8 @@ class VoicePage(QWidget):
                     lang=lang,
                     profile=profile,
                     progress_cb=_on_download,
+                    num_step=16,
+                    speed=speed,
                 )
                 audio, err = res[0], res[1]
                 stats = getattr(res, "stats", {})
