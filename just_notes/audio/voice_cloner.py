@@ -35,6 +35,32 @@ DEFAULT_REF_TEXTS = {
 }
 
 
+class SynthesisResult(tuple):
+    """2-element tuple (audio, error) with optional stats dict."""
+
+    def __new__(cls, audio, error, stats=None):
+        return super().__new__(cls, (audio, error))
+
+    def __init__(self, audio, error, stats=None):
+        self.audio = audio
+        self.error = error
+        self.stats = stats or {}
+
+
+def estimate_processing_time(text: str) -> float:
+    """Estimate GPU synthesis time in seconds based on text length."""
+    char_count = len((text or "").strip())
+    # ~1.8s setup/ref audio encode + ~0.075s per char on NVIDIA T4 GPU
+    return max(2.5, round(1.8 + char_count * 0.075, 1))
+
+
+def get_tts_cache_dir() -> Path:
+    """Directory where synthesized audio is cached."""
+    p = app_data_dir() / "tts_cache"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def normalize_server_url(url: str) -> str:
     """Ensure URL has scheme and strip trailing slashes."""
     url = (url or "").strip()
@@ -81,18 +107,20 @@ def generate_remote(
     lang: str = "en",
     profile: Optional[VoiceProfile] = None,
     timeout: float = 90.0,
-) -> Tuple[Optional[np.ndarray], Optional[str]]:
+    progress_cb: Optional[Callable[[int, Optional[int]], None]] = None,
+    use_cache: bool = True,
+) -> SynthesisResult:
     """
     Send text and enrolled reference audio to the Kaggle / Cloud GPU server.
-    Returns (audio_float32, error_message).
+    Returns SynthesisResult(audio_float32, error_message, stats_dict).
     """
     norm_url = normalize_server_url(server_url)
     if not norm_url:
-        return None, "Kaggle server URL is not configured"
+        return SynthesisResult(None, "Kaggle server URL is not configured", {})
 
     profile = profile or VoiceProfile.load()
     if not profile or not profile.clips:
-        return None, "Voice profile is not enrolled yet. Please enroll your voice first."
+        return SynthesisResult(None, "Voice profile is not enrolled yet. Please enroll your voice first.", {})
 
     # Pick best reference take based on language
     ref_pid = "mixed"
@@ -112,12 +140,29 @@ def generate_remote(
                 break
 
     if not ref_path or not ref_path.exists():
-        return None, "Could not find reference voice take on this Mac."
+        return SynthesisResult(None, "Could not find reference voice take on this Mac.", {})
+
+    # Check local cache first for instant playback
+    import hashlib
+    clean_text = text.strip()
+    cache_key = hashlib.sha256(f"{clean_text}|{lang}|{profile.updated}|{ref_pid}".encode("utf-8")).hexdigest()[:16]
+    cache_file = get_tts_cache_dir() / f"{cache_key}.wav"
+    if use_cache and cache_file.exists():
+        audio = read_take_wav(cache_file)
+        if audio is not None and len(audio) > 0:
+            dur = len(audio) / 24000.0
+            return SynthesisResult(audio, None, {
+                "cached": True,
+                "bytes_downloaded": cache_file.stat().st_size,
+                "elapsed_s": 0.01,
+                "audio_duration_s": round(dur, 2),
+                "speed_ratio": 99.0,
+            })
 
     try:
         ref_wav_bytes = ref_path.read_bytes()
     except Exception as e:
-        return None, f"Failed to read reference audio: {e}"
+        return SynthesisResult(None, f"Failed to read reference audio: {e}", {})
 
     ref_text = DEFAULT_REF_TEXTS.get(ref_pid, DEFAULT_REF_TEXTS["en"])
 
@@ -141,9 +186,27 @@ def generate_remote(
     )
 
     try:
+        import time
+        start_time = time.time()
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             content_type = resp.headers.get("Content-Type", "")
-            raw_body = resp.read()
+            total_size_header = resp.headers.get("Content-Length")
+            total_size = int(total_size_header) if total_size_header and total_size_header.isdigit() else None
+
+            chunks = []
+            bytes_read = 0
+            chunk_size = 16384
+            while True:
+                part = resp.read(chunk_size)
+                if not part:
+                    break
+                chunks.append(part)
+                bytes_read += len(part)
+                if progress_cb:
+                    progress_cb(bytes_read, total_size)
+
+            raw_body = b"".join(chunks)
+            elapsed = time.time() - start_time
 
             wav_bytes = None
             if "audio" in content_type or raw_body.startswith(b"RIFF"):
@@ -157,7 +220,7 @@ def generate_remote(
                     pass
 
             if not wav_bytes:
-                return None, "Server did not return valid audio data"
+                return SynthesisResult(None, "Server did not return valid audio data", {})
 
             # Parse WAV bytes into float32 numpy array
             import wave
@@ -186,7 +249,25 @@ def generate_remote(
                 if audio.ndim > 1:
                     audio = np.mean(audio, axis=-1)
 
-            return audio, None
+            dur = len(audio) / 24000.0 if audio is not None else 0.0
+            ratio = (dur / elapsed) if elapsed > 0 else 1.0
+
+            # Save to local cache
+            if use_cache and audio is not None and len(audio) > 0:
+                try:
+                    from .voice_profile import write_take_wav
+                    write_take_wav(cache_file, audio, sr=24000)
+                except Exception:
+                    pass
+
+            stats = {
+                "cached": False,
+                "bytes_downloaded": bytes_read,
+                "elapsed_s": round(elapsed, 2),
+                "audio_duration_s": round(dur, 2),
+                "speed_ratio": round(ratio, 2),
+            }
+            return SynthesisResult(audio, None, stats)
 
     except urllib.error.HTTPError as e:
         try:
@@ -195,11 +276,11 @@ def generate_remote(
             detail = err_json.get("detail", err_body)
         except Exception:
             detail = str(e)
-        return None, f"Kaggle server error ({e.code}): {detail}"
+        return SynthesisResult(None, f"Kaggle server error ({e.code}): {detail}", {})
     except urllib.error.URLError as e:
-        return None, f"Network error connecting to Kaggle: {getattr(e, 'reason', str(e))}"
+        return SynthesisResult(None, f"Network error connecting to Kaggle: {getattr(e, 'reason', str(e))}", {})
     except Exception as e:
-        return None, f"Synthesis error: {e}"
+        return SynthesisResult(None, f"Synthesis error: {e}", {})
 
 
 # ── Local On-Device Fallback (if weights exist) ───────────────────────────────

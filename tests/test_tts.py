@@ -204,8 +204,10 @@ def test_generate_remote_mock(tmp_path, monkeypatch):
     class DummyAudioResp:
         status = 200
         headers = {"Content-Type": "audio/wav"}
-        def read(self):
-            return wav_bytes
+        def __init__(self):
+            self._stream = io.BytesIO(wav_bytes)
+        def read(self, size=-1):
+            return self._stream.read(size)
         def __enter__(self):
             return self
         def __exit__(self, *args):

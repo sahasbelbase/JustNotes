@@ -9,8 +9,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import pipeline
 from ..paths import model_home
@@ -158,6 +158,9 @@ class VoicePage(QWidget):
         self._playing_pid = None
         self._playing_btn = None
         self._is_speaking_tts = False
+        self._last_generated_audio = None
+        self._progress_timer = None
+        self._is_polling_url = False
 
         from ..audio.tts import SpeechSynthesizer
         self.tts = SpeechSynthesizer()
@@ -191,6 +194,10 @@ class VoicePage(QWidget):
         self._playing_btn = None
 
     def _stop_tts(self) -> None:
+        if hasattr(self, "_progress_timer") and self._progress_timer:
+            self._progress_timer.stop()
+        if hasattr(self, "tts_progress_bar"):
+            self.tts_progress_bar.setVisible(False)
         if hasattr(self, "tts") and self.tts:
             self.tts.stop()
         try:
@@ -447,6 +454,20 @@ class VoicePage(QWidget):
                 self._check_kaggle_status()
         self.engine_selector.changed.connect(_on_engine_change)
 
+        # Progress bar & live metrics
+        self.tts_progress_bar = QProgressBar()
+        self.tts_progress_bar.setFixedHeight(5)
+        self.tts_progress_bar.setTextVisible(False)
+        self.tts_progress_bar.setStyleSheet(
+            "QProgressBar { border: none; background: rgba(142,142,147,0.18); border-radius: 2px; } "
+            "QProgressBar::chunk { background: #6C8EEF; border-radius: 2px; }"
+        )
+        self.tts_progress_bar.setVisible(False)
+        tts_card.box.addWidget(self.tts_progress_bar)
+
+        self.tts_metrics_lbl = label("", "helpText", wrap=True)
+        tts_card.box.addWidget(self.tts_metrics_lbl)
+
         # Action buttons row
         act_row = QHBoxLayout()
         act_row.setSpacing(10)
@@ -459,6 +480,19 @@ class VoicePage(QWidget):
         self.tts_stop_btn.setIcon(icons.icon("stop", size=14))
         self.tts_stop_btn.clicked.connect(self._stop_tts)
         act_row.addWidget(self.tts_stop_btn)
+
+        act_row.addWidget(label("Speed:", "helpText"))
+        self.speed_selector = Segmented([("0.85", "0.85x"), ("1.0", "1.0x"), ("1.15", "1.15x"), ("1.3", "1.3x")], "1.0")
+        act_row.addWidget(self.speed_selector)
+
+        self.export_wav_btn = QPushButton("Export WAV")
+        self.export_wav_btn.setObjectName("chipBtn")
+        self.export_wav_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_wav_btn.setIcon(icons.icon("download", size=14))
+        self.export_wav_btn.setEnabled(self._last_generated_audio is not None)
+        self.export_wav_btn.clicked.connect(self._export_audio_wav)
+        act_row.addWidget(self.export_wav_btn)
+
         act_row.addStretch()
         tts_card.box.addLayout(act_row)
 
@@ -653,6 +687,22 @@ class VoicePage(QWidget):
 
         dlg.exec()
 
+    def _export_audio_wav(self) -> None:
+        if self._last_generated_audio is None or len(self._last_generated_audio) == 0:
+            QMessageBox.information(self, "No Audio", "Please synthesize speech first before exporting.")
+            return
+
+        from .voice_profile import write_take_wav
+
+        default_path = str(Path.home() / "Desktop" / "my_cloned_voice.wav")
+        path, _ = QFileDialog.getSaveFileName(self, "Export Synthesized Audio", default_path, "WAV audio files (*.wav)")
+        if path:
+            speed = float(self.speed_selector.current) if hasattr(self, "speed_selector") else 1.0
+            sr = int(24000 * speed)
+            write_take_wav(Path(path), self._last_generated_audio, sr=sr)
+            self.tts_status.setText(f"Exported {Path(path).name}")
+            self.tts_metrics_lbl.setText(f"💾 Saved WAV file to: {path}")
+
     def _speak_text(self) -> None:
         text = self.tts_input.toPlainText().strip() if hasattr(self, "tts_input") else ""
         if not text:
@@ -695,27 +745,94 @@ class VoicePage(QWidget):
                     self._speak_apple(text, lang)
                 return
 
-            self.tts_status.setText("Sending to Kaggle GPU cloner…")
+            import time
+            from ..audio.voice_cloner import estimate_processing_time, generate_remote
+
+            est_time = estimate_processing_time(text)
+            start_time = time.time()
+
+            self.tts_status.setText("Processing on Kaggle GPU…")
             self.tts_play_btn.setEnabled(False)
             self.tts_play_btn.setText("Generating…")
             self.tts_play_btn.setIcon(icons.icon("soundwave", size=14))
             self._is_speaking_tts = True
 
-            from ..audio.voice_cloner import generate_remote
+            self.tts_progress_bar.setValue(6)
+            self.tts_progress_bar.setVisible(True)
+            self.tts_metrics_lbl.setText(f"⏱️ Synthesizing on GPU… Est. time ~{est_time:.1f}s")
+
+            # Real-time countdown and elapsed timer
+            if hasattr(self, "_progress_timer") and self._progress_timer:
+                self._progress_timer.stop()
+            self._progress_timer = QTimer(self)
+
+            def _tick():
+                if not self._is_speaking_tts:
+                    self._progress_timer.stop()
+                    return
+                elapsed = time.time() - start_time
+                rem = max(0.1, est_time - elapsed)
+                pct = min(92, int((elapsed / est_time) * 100))
+                self.tts_progress_bar.setValue(pct)
+                self.tts_metrics_lbl.setText(
+                    f"⏱️ Synthesizing on GPU… ~{rem:.1f}s remaining ({elapsed:.1f}s elapsed · Est. {est_time:.1f}s)"
+                )
+
+            self._progress_timer.timeout.connect(_tick)
+            self._progress_timer.start(100)
+
+            def _on_download(bytes_read, total_size):
+                kb = bytes_read / 1024.0
+                def _update_dl():
+                    self.tts_progress_bar.setValue(96)
+                    self.tts_metrics_lbl.setText(f"📥 Downloading audio… {kb:.1f} KB received")
+                QTimer.singleShot(0, _update_dl)
 
             def _remote_worker():
-                audio, err = generate_remote(server_url, text, lang=lang, profile=profile)
+                res = generate_remote(
+                    server_url,
+                    text,
+                    lang=lang,
+                    profile=profile,
+                    progress_cb=_on_download,
+                )
+                audio, err = res[0], res[1]
+                stats = getattr(res, "stats", {})
 
                 def _handle_result():
+                    if hasattr(self, "_progress_timer") and self._progress_timer:
+                        self._progress_timer.stop()
+
                     self.tts_play_btn.setEnabled(True)
                     self.tts_play_btn.setText("Speak text")
                     self.tts_play_btn.setIcon(icons.icon("play", size=14))
 
                     if audio is not None and len(audio) > 0:
-                        self.tts_status.setText("Playing cloned voice…")
+                        self._last_generated_audio = audio
+                        self.export_wav_btn.setEnabled(True)
+                        self.tts_progress_bar.setValue(100)
+                        QTimer.singleShot(2500, lambda: self.tts_progress_bar.setVisible(False))
+
+                        dur = stats.get("audio_duration_s", round(len(audio) / 24000.0, 1))
+                        elapsed = stats.get("elapsed_s", 1.0)
+                        kb = stats.get("bytes_downloaded", 0) / 1024.0
+                        ratio = stats.get("speed_ratio", 1.0)
+                        is_cached = stats.get("cached", False)
+
+                        if is_cached:
+                            self.tts_status.setText("Played from cache")
+                            self.tts_metrics_lbl.setText(f"⚡ Instant playback from local cache ({dur}s audio · 0 KB transferred)")
+                        else:
+                            self.tts_status.setText("Finished")
+                            self.tts_metrics_lbl.setText(
+                                f"✅ Generated {dur}s audio in {elapsed}s ({ratio}x real-time speed) · {kb:.1f} KB downloaded"
+                            )
+
                         try:
                             import sounddevice as sd
-                            sd.play(audio, samplerate=24000)
+                            speed = float(self.speed_selector.current) if hasattr(self, "speed_selector") else 1.0
+                            sr = int(24000 * speed)
+                            sd.play(audio, samplerate=sr)
 
                             def _wait_done():
                                 sd.wait()
@@ -725,8 +842,10 @@ class VoicePage(QWidget):
                             self.tts_status.setText(f"Playback error: {e}")
                     else:
                         self._is_speaking_tts = False
+                        self.tts_progress_bar.setVisible(False)
                         err_msg = err or "Unknown synthesis error"
                         self.tts_status.setText(f"Kaggle error: {err_msg[:40]}")
+                        self.tts_metrics_lbl.setText(f"❌ Failed: {err_msg}")
                         reply = QMessageBox.question(
                             self,
                             "Kaggle Synthesis Failed",
