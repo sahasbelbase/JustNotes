@@ -111,9 +111,11 @@ Evening of 2026-10-20 (this chat):
 2. **(DONE, see update above) Backup then cleanup.**
 3. **Voice model size**: measure OmniVoice's real download size and memory use packaged in an app, and whether a
    smaller or quantized version still sounds like Sahas (blind listening round, his ears decide).
-4. **3-clip enrollment test**: recording page with exactly 3 clips (en, ne, mixed, ~30 s total), clone from
-   them, blind round. Trim and fade every clip's edges the same way (Sahas spots real takes by the Space-key
-   click at the edges).
+4. **(DONE on 2026-10-31) 3-clip enrollment built in app UI**: `just_notes/audio/voice_profile.py`,
+   `just_notes/app/voice_enroll_dialog.py`, and Settings "Voice profile" sub-nav. Records 3 short phrases
+   (en, ne, mixed ~30s total), cleans edge click artifacts with smooth fades, extracts 512-dim CAM++
+   embedding, verifies consistency (>=0.50), saves WAV references and profile.json, and `Speakers`
+   clusters tag "Me" automatically in live meeting transcripts.
 5. Then the shared core package + shared voice profile, then Just Notes features (notes model choice, voice
    setup screen, read aloud), Nepali notes faithfulness test, packaging and release.
 
