@@ -10,11 +10,11 @@ from typing import Optional
 
 from .paths import app_data_dir
 
-# Until the meeting-notes test (lab/notes_bench) picks a model, the first of these on this Mac writes the notes.
+# Picked from the notes benchmark: Gemma 4 E4B (97% supported, 0 contradictions), Qwen3.5-9B (93%, 2 contradictions).
 NOTES_MODEL_PREFERENCE = (
-    "Qwen3-4B-Instruct-2507-Q8_0.gguf",
+    "gemma-4-E4B-it-Q8_0.gguf",
+    "Qwen3.5-9B-Q4_K_M.gguf",
     "Qwen3.5-4B-Q8_0.gguf",
-    "Qwen3-1.7B-Q8_0.gguf",
 )
 
 
