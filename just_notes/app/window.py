@@ -369,7 +369,7 @@ class VoicePage(QWidget):
         engine_row.addStretch()
         tts_card.box.addLayout(engine_row)
 
-        # Kaggle GPU connection card
+        # Kaggle GPU Voice Server Card
         self.cloner_info = Card("surfaceRaised")
         cloner_box = QVBoxLayout()
         cloner_box.setSpacing(8)
@@ -377,41 +377,62 @@ class VoicePage(QWidget):
         head_row = QHBoxLayout()
         self.server_status_dot = dot("#9CA3AF", 8)
         head_row.addWidget(self.server_status_dot)
-        head_row.addWidget(label("Kaggle Voice Server (GPU Cloned Voice)", bold=True))
+        head_row.addWidget(label("Kaggle GPU Voice Server", bold=True))
         head_row.addStretch()
 
-        help_btn = QPushButton("How to run on Kaggle")
+        self.server_state_lbl = label("Checking…", "helpText")
+        head_row.addWidget(self.server_state_lbl)
+        cloner_box.addLayout(head_row)
+
+        cloner_box.addWidget(
+            label("Runs OmniVoice zero-shot voice cloning on a free Kaggle GPU. Just Notes manages launching, "
+                  "connecting, and API requests automatically with 0 MB disk space used on this Mac.",
+                  "helpText", wrap=True)
+        )
+
+        # Control buttons row
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
+        self.start_server_btn = button("Launch Kaggle Server", "primaryBtn", icon="play", on_click=self._launch_kaggle_server)
+        btn_row.addWidget(self.start_server_btn)
+
+        self.check_status_btn = QPushButton("Check status")
+        self.check_status_btn.setObjectName("chipBtn")
+        self.check_status_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.check_status_btn.setIcon(icons.icon("refresh", size=14))
+        self.check_status_btn.clicked.connect(self._check_kaggle_status)
+        btn_row.addWidget(self.check_status_btn)
+
+        help_btn = QPushButton("Details")
         help_btn.setObjectName("chipBtn")
         help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         help_btn.setIcon(icons.icon("external", size=14))
         help_btn.clicked.connect(self._show_kaggle_guide)
-        head_row.addWidget(help_btn)
-        cloner_box.addLayout(head_row)
+        btn_row.addWidget(help_btn)
 
-        cloner_box.addWidget(
-            label("Runs OmniVoice zero-shot cloning on a free Kaggle GPU. "
-                  "0 MB disk space used on this Mac, generates high-quality speech in your exact voice.",
-                  "helpText", wrap=True)
-        )
+        btn_row.addStretch()
+        cloner_box.addLayout(btn_row)
 
+        # Endpoint row
         url_row = QHBoxLayout()
         url_row.setSpacing(8)
-        url_row.addWidget(label("Server URL:", bold=True))
+        url_row.addWidget(label("Endpoint:", bold=True))
         self.server_url_input = QLineEdit()
-        self.server_url_input.setPlaceholderText("https://xxxx.trycloudflare.com or https://xxxx.ngrok-free.app")
+        self.server_url_input.setPlaceholderText("Auto-detected when server launches…")
         saved_url = getattr(self.settings, "voice_cloner_url", "")
         self.server_url_input.setText(saved_url)
         self.server_url_input.textChanged.connect(self._save_server_url)
         url_row.addWidget(self.server_url_input, 1)
 
-        self.test_conn_btn = QPushButton("Test connection")
+        self.test_conn_btn = QPushButton("Test")
         self.test_conn_btn.setObjectName("chipBtn")
         self.test_conn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.test_conn_btn.clicked.connect(self._test_server_connection)
         url_row.addWidget(self.test_conn_btn)
         cloner_box.addLayout(url_row)
 
-        self.server_conn_lbl = label("Enter your Kaggle public tunnel URL above.", "helpText")
+        self.server_conn_lbl = label("Click 'Launch Kaggle Server' to start GPU synthesis.", "helpText")
         cloner_box.addWidget(self.server_conn_lbl)
 
         self.cloner_info.box.addLayout(cloner_box)
@@ -422,6 +443,8 @@ class VoicePage(QWidget):
             self.cloner_info.setVisible(key == "cloned")
             self.settings.voice_engine = key
             self.settings.save()
+            if key == "cloned":
+                self._check_kaggle_status()
         self.engine_selector.changed.connect(_on_engine_change)
 
         # Action buttons row
@@ -451,20 +474,119 @@ class VoicePage(QWidget):
 
         self.box.addStretch()
 
+        if self.engine_selector.current == "cloned":
+            QTimer.singleShot(100, self._check_kaggle_status)
+
     def _save_server_url(self, text: str) -> None:
         self.settings.voice_cloner_url = text.strip()
         self.settings.save()
 
+    def _check_kaggle_status(self) -> None:
+        from ..audio.kaggle_controller import check_server_status
+        from ..audio.voice_cloner import test_remote_server
+
+        url = self.server_url_input.text().strip() if hasattr(self, "server_url_input") else ""
+
+        def _worker():
+            if url:
+                ok, msg = test_remote_server(url, timeout=3.0)
+                if ok:
+                    def _live():
+                        self.server_status_dot.setStyleSheet("background: #10B981; border-radius: 4px;")
+                        self.server_state_lbl.setText("Running")
+                        self.server_conn_lbl.setText(f"Connected: {msg}")
+                        self.start_server_btn.setText("Restart Server")
+                    QTimer.singleShot(0, _live)
+                    return
+
+            st, desc = check_server_status()
+            def _done():
+                if st == "running":
+                    self.server_status_dot.setStyleSheet("background: #F59E0B; border-radius: 4px;")
+                    self.server_state_lbl.setText("Booting on Kaggle…")
+                    self.server_conn_lbl.setText("GPU container running. Waiting for tunnel endpoint…")
+                    self.start_server_btn.setText("Restart Server")
+                    self._start_url_polling()
+                elif st == "queued":
+                    self.server_status_dot.setStyleSheet("background: #F59E0B; border-radius: 4px;")
+                    self.server_state_lbl.setText("Queued on Kaggle")
+                    self.server_conn_lbl.setText("Waiting for Kaggle to provision GPU container…")
+                    self.start_server_btn.setText("Restart Server")
+                    self._start_url_polling()
+                else:
+                    self.server_status_dot.setStyleSheet("background: #9CA3AF; border-radius: 4px;")
+                    self.server_state_lbl.setText("Stopped")
+                    self.server_conn_lbl.setText("Click 'Launch Kaggle Server' to start.")
+                    self.start_server_btn.setText("Launch Kaggle Server")
+            QTimer.singleShot(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _launch_kaggle_server(self) -> None:
+        from ..audio.kaggle_controller import push_and_start_server
+
+        self.start_server_btn.setEnabled(False)
+        self.start_server_btn.setText("Launching…")
+        self.server_status_dot.setStyleSheet("background: #F59E0B; border-radius: 4px;")
+        self.server_state_lbl.setText("Pushing to Kaggle…")
+        self.server_conn_lbl.setText("Deploying server.py to Kaggle GPU worker…")
+
+        def _worker():
+            ok, msg = push_and_start_server()
+            def _done():
+                self.start_server_btn.setEnabled(True)
+                if ok:
+                    self.server_state_lbl.setText("Booting on Kaggle…")
+                    self.server_conn_lbl.setText("Kernel pushed! Waiting for GPU boot & tunnel…")
+                    self.start_server_btn.setText("Restart Server")
+                    self._start_url_polling()
+                else:
+                    self.server_status_dot.setStyleSheet("background: #EF4444; border-radius: 4px;")
+                    self.server_state_lbl.setText("Launch Failed")
+                    self.server_conn_lbl.setText(f"Error: {msg}")
+                    self.start_server_btn.setText("Retry Launch")
+            QTimer.singleShot(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _start_url_polling(self) -> None:
+        if getattr(self, "_is_polling_url", False):
+            return
+        self._is_polling_url = True
+
+        from ..audio.kaggle_controller import poll_channel_for_url
+
+        def _worker():
+            def _progress(status_text):
+                QTimer.singleShot(0, lambda: self.server_conn_lbl.setText(status_text))
+
+            url = poll_channel_for_url(timeout_s=180.0, status_cb=_progress)
+            self._is_polling_url = False
+
+            def _done():
+                if url:
+                    self.server_url_input.setText(url)
+                    self.server_status_dot.setStyleSheet("background: #10B981; border-radius: 4px;")
+                    self.server_state_lbl.setText("Running")
+                    self.server_conn_lbl.setText(f"Connected to GPU: {url}")
+                    self.start_server_btn.setText("Restart Server")
+                    self.tts_status.setText("Kaggle GPU server ready!")
+                else:
+                    self.server_conn_lbl.setText("Waiting timed out. Click 'Check status' or 'Restart Server'.")
+            QTimer.singleShot(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _test_server_connection(self) -> None:
         url = self.server_url_input.text().strip() if hasattr(self, "server_url_input") else ""
         if not url:
-            self.server_conn_lbl.setText("Please enter a URL first.")
+            self.server_conn_lbl.setText("Please enter a URL or launch the server first.")
             self.server_status_dot.setStyleSheet("background: #EF4444; border-radius: 4px;")
             return
 
         self.test_conn_btn.setEnabled(False)
-        self.test_conn_btn.setText("Testing…")
-        self.server_conn_lbl.setText("Testing connection to Kaggle…")
+        self.test_conn_btn.setText("…")
+        self.server_conn_lbl.setText("Testing connection…")
         self.server_status_dot.setStyleSheet("background: #F59E0B; border-radius: 4px;")
 
         from ..audio.voice_cloner import test_remote_server
@@ -474,7 +596,7 @@ class VoicePage(QWidget):
 
             def _done():
                 self.test_conn_btn.setEnabled(True)
-                self.test_conn_btn.setText("Test connection")
+                self.test_conn_btn.setText("Test")
                 if ok:
                     self.server_conn_lbl.setText(f"Connected: {msg}")
                     self.server_status_dot.setStyleSheet("background: #10B981; border-radius: 4px;")
@@ -491,28 +613,23 @@ class VoicePage(QWidget):
         from PySide6.QtWidgets import QDialog
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("How to run Kaggle GPU Voice Server")
-        dlg.setMinimumWidth(560)
+        dlg.setWindowTitle("Kaggle GPU Voice Server Details")
+        dlg.setMinimumWidth(540)
         box = QVBoxLayout(dlg)
         box.setContentsMargins(24, 20, 24, 24)
         box.setSpacing(14)
 
-        box.addWidget(label("Run OmniVoice on Free Kaggle GPU", size=16, bold=True))
+        box.addWidget(label("Automated Kaggle GPU Voice Server", size=16, bold=True))
         box.addWidget(
-            label("Follow these 3 quick steps to get a free GPU endpoint with zero Mac disk usage:", "helpText", wrap=True)
+            label("Just Notes automatically manages the Kaggle GPU kernel through the Kaggle API. "
+                  "When you click 'Launch Kaggle Server', it deploys OmniVoice, provisions a free GPU worker, "
+                  "and establishes a secure Cloudflare tunnel to synthesize your voice.", "helpText", wrap=True)
         )
-
-        steps = (
-            "1. Open <b>kaggle.com/code</b> and click <b>New Notebook</b>.<br>"
-            "2. Under <i>Notebook options</i> on the right, set <b>Accelerator</b> to <b>GPU T4 x2</b> and turn <b>Internet</b> to <b>On</b>.<br>"
-            "3. Upload or paste the server notebook, click <b>Run All</b>, and copy the printed <code>https://...trycloudflare.com</code> URL."
-        )
-        box.addWidget(label(steps, wrap=True))
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
 
-        kaggle_url_btn = button("Open Kaggle.com", "primaryBtn", icon="external", on_click=lambda: QDesktopServices.openUrl(QUrl("https://www.kaggle.com/code")))
+        kaggle_url_btn = button("Open Kaggle.com", "primaryBtn", icon="external", on_click=lambda: QDesktopServices.openUrl(QUrl("https://www.kaggle.com/code/sahasbelbase/justnotes-voice-server")))
         btn_row.addWidget(kaggle_url_btn)
 
         copy_code_btn = QPushButton("Copy Server Script")
@@ -526,14 +643,6 @@ class VoicePage(QWidget):
                 QTimer.singleShot(2000, lambda: copy_code_btn.setText("Copy Server Script"))
         copy_code_btn.clicked.connect(_copy)
         btn_row.addWidget(copy_code_btn)
-
-        open_folder_btn = QPushButton("Open kaggle/ Folder")
-        open_folder_btn.setObjectName("chipBtn")
-        def _open_folder():
-            folder = Path(__file__).resolve().parent.parent.parent / "kaggle"
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
-        open_folder_btn.clicked.connect(_open_folder)
-        btn_row.addWidget(open_folder_btn)
 
         btn_row.addStretch()
         box.addLayout(btn_row)
@@ -573,14 +682,17 @@ class VoicePage(QWidget):
 
             server_url = self.server_url_input.text().strip() if hasattr(self, "server_url_input") else ""
             if not server_url:
-                self.tts_status.setText("Enter Kaggle server URL first.")
-                QMessageBox.information(
+                reply = QMessageBox.question(
                     self,
-                    "Kaggle Server URL Needed",
-                    "Please enter your Kaggle server URL in the box above.\n\n"
-                    "Click 'How to run on Kaggle' for 1-click instructions, or switch the voice engine "
-                    "to 'Apple Speech (Instant · 0 MB)' to hear it right now.",
+                    "Launch Kaggle GPU Server?",
+                    "The Kaggle GPU Voice Server is not online yet.\n\n"
+                    "Would you like Just Notes to launch it on Kaggle now?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
+                if reply == QMessageBox.StandardButton.Yes:
+                    self._launch_kaggle_server()
+                else:
+                    self._speak_apple(text, lang)
                 return
 
             self.tts_status.setText("Sending to Kaggle GPU cloner…")

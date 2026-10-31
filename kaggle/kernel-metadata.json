@@ -1,0 +1,13 @@
+{
+ "id": "sahasbelbase/justnotes-voice-server",
+ "title": "justnotes-voice-server",
+ "code_file": "server.py",
+ "language": "python",
+ "kernel_type": "script",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "dataset_sources": [],
+ "competition_sources": [],
+ "kernel_sources": []
+}

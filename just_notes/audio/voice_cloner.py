@@ -160,18 +160,31 @@ def generate_remote(
                 return None, "Server did not return valid audio data"
 
             # Parse WAV bytes into float32 numpy array
-            import scipy.io.wavfile
-            sr, data = scipy.io.wavfile.read(io.BytesIO(wav_bytes))
-            if data.dtype == np.int16:
-                audio = data.astype(np.float32) / 32768.0
-            elif data.dtype == np.int32:
-                audio = data.astype(np.float32) / 2147483648.0
-            else:
-                audio = data.astype(np.float32)
-
-            # Mono
-            if audio.ndim > 1:
-                audio = np.mean(audio, axis=-1)
+            import wave
+            try:
+                with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+                    n_channels = wf.getnchannels()
+                    sampwidth = wf.getsampwidth()
+                    frames = wf.readframes(wf.getnframes())
+                    if sampwidth == 2:
+                        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+                    elif sampwidth == 4:
+                        audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+                    else:
+                        audio = np.frombuffer(frames, dtype=np.uint8).astype(np.float32) / 128.0 - 1.0
+                    if n_channels > 1:
+                        audio = audio.reshape(-1, n_channels).mean(axis=-1)
+            except Exception:
+                import scipy.io.wavfile
+                sr, data = scipy.io.wavfile.read(io.BytesIO(wav_bytes))
+                if data.dtype == np.int16:
+                    audio = data.astype(np.float32) / 32768.0
+                elif data.dtype == np.int32:
+                    audio = data.astype(np.float32) / 2147483648.0
+                else:
+                    audio = data.astype(np.float32)
+                if audio.ndim > 1:
+                    audio = np.mean(audio, axis=-1)
 
             return audio, None
 

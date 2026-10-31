@@ -218,3 +218,36 @@ def test_generate_remote_mock(tmp_path, monkeypatch):
     assert len(audio) == 24000
 
 
+def test_kaggle_controller_helpers(monkeypatch):
+    import subprocess
+    from just_notes.audio.kaggle_controller import check_server_status, get_kaggle_token, poll_channel_for_url
+
+    token = get_kaggle_token()
+    assert token is not None and len(token) > 0
+
+    # Mock check_server_status
+    class DummyProc:
+        returncode = 0
+        stdout = "sahasbelbase/justnotes-voice-server has status 'KernelWorkerStatus.RUNNING'"
+        stderr = ""
+
+    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: DummyProc())
+    st, desc = check_server_status()
+    assert st == "running"
+
+    # Mock poll_channel_for_url
+    class DummyResp:
+        def read(self):
+            return b"https://test-server.trycloudflare.com\n"
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=5: DummyResp())
+    monkeypatch.setattr("just_notes.audio.kaggle_controller.test_remote_server", lambda url, timeout=4.0: (True, "Ready"))
+    found = poll_channel_for_url(timeout_s=1.0, interval_s=0.1)
+    assert found == "https://test-server.trycloudflare.com"
+
+
+

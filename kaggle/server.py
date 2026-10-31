@@ -1,18 +1,29 @@
 """Just Notes Kaggle / Cloud GPU Voice Cloning Server.
 
 Runs OmniVoice on free Kaggle GPU (T4/P100) or any cloud GPU.
-Provides a zero-config Cloudflare HTTPS tunnel to connect with Just Notes.
+Provides an automated Cloudflare HTTPS tunnel and publishes its endpoint
+to Just Notes so it connects with zero manual intervention.
 """
+
+import os
+import sys
+import subprocess
+
+# Ensure runtime dependencies are installed on Kaggle
+for pkg in ["omnivoice", "fastapi", "uvicorn"]:
+    try:
+        __import__(pkg)
+    except ImportError:
+        print(f"--> Installing {pkg}...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", pkg], check=True)
 
 import base64
 import io
-import os
 import re
-import subprocess
-import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -23,12 +34,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
+from omnivoice import OmniVoice
 
-try:
-    from omnivoice import OmniVoice
-except ImportError:
-    print("OmniVoice not installed. Run: pip install omnivoice")
-    sys.exit(1)
+CHANNEL = os.environ.get("JUSTNOTES_CHANNEL", "justnotes_voice_sahas")
 
 app = FastAPI(title="Just Notes Voice Cloning Server")
 
@@ -157,7 +165,7 @@ def start_tunnel_and_server(port: int = 8000):
     )
 
     public_url = None
-    deadline = time.time() + 30
+    deadline = time.time() + 45
     while time.time() < deadline:
         line = tunnel_proc.stdout.readline()
         if not line:
@@ -171,8 +179,19 @@ def start_tunnel_and_server(port: int = 8000):
         print("\n" + "=" * 64)
         print(f"🎉 YOUR JUST NOTES KAGGLE VOICE SERVER URL:")
         print(f"👉  {public_url}")
-        print("Paste this URL into Just Notes -> My Voice -> Server URL!")
         print("=" * 64 + "\n")
+
+        # Publish public URL to Just Notes sync channel
+        try:
+            req = urllib.request.Request(
+                f"https://ntfy.sh/{CHANNEL}",
+                data=public_url.encode("utf-8"),
+                headers={"Title": "Just Notes Voice Server Online"},
+            )
+            urllib.request.urlopen(req, timeout=10)
+            print(f"--> Published tunnel URL to Just Notes channel: {CHANNEL}")
+        except Exception as e:
+            print(f"Notice: could not publish endpoint to ntfy: {e}")
     else:
         print("Notice: Cloudflare tunnel URL not detected automatically.")
 
@@ -181,4 +200,3 @@ def start_tunnel_and_server(port: int = 8000):
 
 if __name__ == "__main__":
     start_tunnel_and_server()
-
