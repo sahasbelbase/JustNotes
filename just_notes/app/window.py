@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFileDialog, QF
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import pipeline
+from ..mcp_server import LocalMCPServer
 from ..paths import model_home
 from . import icons
 from .library import LibraryPage
@@ -1066,6 +1067,10 @@ class MainWindow(QMainWindow):
         self.voice = VoicePage(lambda: self.engines.recognizer, settings=settings)
         self.settings_page = SettingsPage(settings, self.engines)
         self.settings_page.appearance_changed.connect(self._appearance)
+        self.settings_page.mcp_changed.connect(self._sync_mcp)
+        self.mcp_server = LocalMCPServer(store_path=self.store.path, port=int(getattr(settings, "mcp_port", 8765) or 8765))
+        if getattr(settings, "mcp_enabled", False):
+            self._sync_mcp(True, self.mcp_server.port)
         self.pages = {"library": self.library, "tasks": self.tasks, "recording": self.recording, "note": self.note,
                       "voice": self.voice, "settings": self.settings_page}
         for page in self.pages.values():
@@ -1222,6 +1227,15 @@ class MainWindow(QMainWindow):
 
         ThemeManager.apply_theme(QApplication.instance(), value)
 
+    def _sync_mcp(self, enabled: bool, port: int) -> None:
+        self.mcp_server.stop()
+        if enabled:
+            self.mcp_server.port = int(port)
+            try:
+                self.mcp_server.start()
+            except OSError as e:
+                print(f"[MCP] Couldn't start local MCP server on 127.0.0.1:{port}: {e}", file=sys.stderr)
+
     def closeEvent(self, event) -> None:
         if self.recording.is_recording():
             answer = QMessageBox.question(self, "Stop recording?", "A recording is still going. Stop it and keep it before closing?")
@@ -1229,6 +1243,7 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self.recording.stop()
+        self.mcp_server.stop()
         self.note._stop_read_aloud()
         self.voice._stop_playback()
         super().closeEvent(event)

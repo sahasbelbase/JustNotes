@@ -74,6 +74,8 @@ class Settings:
     cloud_ai: bool = False  # off by default: nothing leaves this device
     cloud_api_base: str = DEFAULT_CLOUD_API_BASE
     cloud_model: str = DEFAULT_CLOUD_MODEL
+    mcp_enabled: bool = False  # off by default: local-only 127.0.0.1 MCP server
+    mcp_port: int = 8765
     voice_engine: str = "system"  # system | remote_cloned
     voice_cloner_url: str = ""  # Kaggle or remote OmniVoice URL
 

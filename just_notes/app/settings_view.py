@@ -6,10 +6,12 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
+from ..mcp_server import claude_mcp_config
 from ..paths import app_data_dir, model_home
 from ..notes.apple_fm import APPLE_MODEL_NAME, is_apple_fm_available
 from ..settings import (DEFAULT_CLOUD_API_BASE, DEFAULT_CLOUD_MODEL, NOTES_MODEL_PREFERENCE,
@@ -60,6 +62,7 @@ def _size(path: Path) -> str:
 
 class SettingsPage(QWidget):
     appearance_changed = Signal(str)
+    mcp_changed = Signal(bool, int)
 
     def __init__(self, settings, engines):
         super().__init__()
@@ -86,6 +89,7 @@ class SettingsPage(QWidget):
                 ("Languages and speech", "language", self._languages),
             ]),
             ("Notes", [("Note writing", "sparkles", self._writing), ("Privacy", "lock", self._privacy)]),
+            ("Integrations", [("Local MCP", "terminal", self._mcp)]),
             ("Models", [("Downloads", "memory", self._downloads)]),
             ("", [("About", "refresh", self._about)]),
         ]
@@ -403,6 +407,79 @@ class SettingsPage(QWidget):
         card.box.addLayout(row)
         box.addWidget(card)
         self._refresh_privacy()
+
+    def _mcp(self, box) -> None:
+        card = Card()
+        card.box.addWidget(eyebrow("Local-only MCP server"))
+        note = Card("surfaceRaised")
+        note.box.addWidget(label(
+            "Local only · Off by default · Nothing leaves this machine. When turned on, Just Notes listens "
+            "strictly on 127.0.0.1 so a local Claude client on this computer can read your own meeting notes.",
+            "helpText",
+            wrap=True,
+        ))
+        card.box.addWidget(note)
+
+        port_spin = QSpinBox()
+        port_spin.setRange(1024, 65535)
+        port_spin.setValue(int(self.settings.mcp_port or 8765))
+
+        toggle = QCheckBox("Run local MCP server (off by default)")
+        toggle.setChecked(bool(self.settings.mcp_enabled))
+
+        status_row = QWidget()
+        s_lay = QHBoxLayout(status_row)
+        s_lay.setContentsMargins(0, 0, 0, 0)
+        mcp_dot = dot("#10B981" if self.settings.mcp_enabled else "#F59E0B", 7)
+        mcp_status = label("", wrap=True)
+        s_lay.addWidget(mcp_dot)
+        s_lay.addWidget(mcp_status)
+        s_lay.addStretch()
+
+        config_box = QPlainTextEdit()
+        config_box.setReadOnly(True)
+        config_box.setFixedHeight(130)
+        config_box.setStyleSheet("font-family: 'JetBrains Mono', monospace; font-size: 12px;")
+
+        def _refresh_mcp_ui():
+            enabled = bool(self.settings.mcp_enabled)
+            port = int(self.settings.mcp_port or 8765)
+            mcp_dot.setStyleSheet(f"background: {'#10B981' if enabled else '#F59E0B'}; border-radius: 3px;")
+            mcp_status.setText(f"Listening on http://127.0.0.1:{port}/mcp" if enabled else "Stopped (off)")
+            config_box.setPlainText(claude_mcp_config(port))
+
+        def _on_toggle(checked: bool):
+            port = int(port_spin.value())
+            self._save(mcp_enabled=checked, mcp_port=port)
+            _refresh_mcp_ui()
+            self.mcp_changed.emit(checked, port)
+
+        def _on_port(val: int):
+            self._save(mcp_port=int(val))
+            _refresh_mcp_ui()
+            if self.settings.mcp_enabled:
+                self.mcp_changed.emit(True, int(val))
+
+        toggle.toggled.connect(_on_toggle)
+        port_spin.valueChanged.connect(_on_port)
+
+        copy_btn = button("Copy Claude config", icon="copy")
+
+        def _copy_cfg():
+            QGuiApplication.clipboard().setText(config_box.toPlainText())
+            copy_btn.setText("Copied!")
+            QTimer.singleShot(2000, lambda: copy_btn.setText("Copy Claude config"))
+
+        copy_btn.clicked.connect(_copy_cfg)
+
+        card.box.addWidget(_row("Enable", toggle))
+        card.box.addWidget(_row("Loopback port", port_spin, "Bound strictly to 127.0.0.1 (never accessible over the network)."))
+        card.box.addWidget(_row("Status", status_row))
+        card.box.addWidget(_row("Claude config", config_box,
+                                "Paste this into your Claude MCP config (~/.claude.json or Claude Desktop config)."))
+        card.box.addWidget(_row("", copy_btn))
+        box.addWidget(card)
+        _refresh_mcp_ui()
 
     def _downloads(self, box) -> None:
         card = Card()
