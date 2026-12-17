@@ -40,6 +40,7 @@ _ASR_AND_GROUNDING_RULES = (
     "- Write all notes in clear, plain English.\n"
     "- Use only what was actually said. Keep every negation (\"not\", \"no\", \"छैन\", \"होइन\") intact. "
     "Never invent facts, decisions, deadlines, or action-item owners.\n"
+    "- Segments labeled \"Overlapping speech\" mean multiple people spoke at once: never attribute a single owner to an action item from an overlapping segment alone.\n"
 )
 
 SYSTEM = (

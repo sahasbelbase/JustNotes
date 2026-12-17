@@ -25,6 +25,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
+from .audio.diarize import OVERLAPPING_LABEL, detect_speaker_changes, is_overlapping_speech
 from .audio.source import AudioChunk, AudioSource
 from .audio.voice_profile import match_voiceprint
 from .stt.long_form import EarlyPieces
@@ -93,6 +94,9 @@ class Speakers:
         emb = self.recognizer.extract_embedding(piece)
         if emb is None:
             return self._last_label
+
+        if is_overlapping_speech(piece, self.recognizer, enrolled_profiles=self.enrolled_profiles, centroids=self.centroids):
+            return OVERLAPPING_LABEL
 
         if self.enrolled_profiles:
             matched, _ = match_voiceprint(emb, self.enrolled_profiles, threshold=self.match_threshold)
@@ -236,12 +240,25 @@ class LiveTranscriber:
             raise ValueError("English needs Apple speech or Whisper")
         self.kriti, self.english, self.speakers, self.language = kriti, english, speakers, language
         self.mixed = MixedTranscriber(english, kriti) if english is not None and kriti is not None else None
-        self.pieces = EarlyPieces(self._piece, max_piece_sec=MIXED_PIECE_SEC)
+        self.pieces = EarlyPieces(self._split_piece, max_piece_sec=MIXED_PIECE_SEC)
         self._unlabeled_chunks: List[np.ndarray] = []
         self._unlabeled_samples = 0
         self._labeled_streams: Dict[str, _SpeakerStream] = {}
         self._source_seen = 0
+        self._ingest_unlabeled_buffer = None
         self._lock = threading.Lock()
+
+    def _split_piece(self, piece: np.ndarray) -> List[tuple]:
+        """Split a stretch at CAM++ speaker-change boundaries even without pauses."""
+        rec = self.speakers.recognizer if self.speakers is not None else None
+        spans = detect_speaker_changes(piece, rec) if rec is not None else [(0, len(piece))]
+        out = []
+        for s, e in spans:
+            sub = piece[s:e]
+            if not len(sub) or float(np.max(np.abs(sub))) < 0.002:
+                continue
+            out.append((s, e, self._piece(sub)))
+        return out
 
     def _piece(self, piece: np.ndarray, speaker_override: Optional[str] = None) -> tuple:
         """(english, confidence, devanagari, speaker) for one stretch."""
@@ -355,8 +372,15 @@ class LiveTranscriber:
         return combined
 
     def _lines(self, results: list) -> List[Line]:
+        flat = []
+        for start, end, payload in results:
+            if isinstance(payload, list):
+                for sub_s, sub_e, item in payload:
+                    flat.append((start + sub_s, start + sub_e, item))
+            else:
+                flat.append((start, end, payload))
         out = []
-        for start, end, (english, confidence, devanagari, speaker) in results:
+        for start, end, (english, confidence, devanagari, speaker) in flat:
             if self.language == "en":
                 text, lang = english, "en"
             elif self.language == "ne" or self.mixed is None:
