@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from .notes.summarize import apply_names_to_notes, speaker_display_name
 from .paths import app_data_dir
 
 SCHEMA = """
@@ -106,6 +107,36 @@ class Store:
                 self._db.execute("DELETE FROM done_tasks WHERE note_id = ?", (note_id,))
         if {"title", "transcript", "notes"} & set(fields):
             self._reindex(note_id)
+
+    def rename_speakers(self, note_id: int, new_speakers: dict) -> None:
+        """Update speaker names and propagate them through saved notes without clearing done_tasks."""
+        note = self.get(note_id)
+        if note is None:
+            return
+        old_speakers = note.get("speakers") or {}
+        cleaned = {k: str(v or "").strip() for k, v in (new_speakers or {}).items()}
+        replacements = {}
+        for key, new_val in cleaned.items():
+            target = new_val or speaker_display_name(key, {})
+            old_val = (old_speakers.get(key) or "").strip()
+            if old_val and old_val != target:
+                replacements[old_val] = target
+            if key != target:
+                replacements[key] = target
+            m = re.fullmatch(r"S(\d+)", key or "")
+            if m and f"Speaker {m[1]}" != target:
+                replacements[f"Speaker {m[1]}"] = target
+        notes = apply_names_to_notes(note["notes"], replacements) if note.get("notes") else note.get("notes")
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE notes SET speakers = ?, notes = ? WHERE id = ?",
+                (
+                    json.dumps(cleaned, ensure_ascii=False),
+                    json.dumps(notes, ensure_ascii=False) if notes is not None else None,
+                    note_id,
+                ),
+            )
+        self._reindex(note_id)
 
     def get(self, note_id: int) -> Optional[dict]:
         with self._lock:

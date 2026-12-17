@@ -131,17 +131,75 @@ def clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def format_transcript(turns: List[dict]) -> str:
+def speaker_display_name(label_: str, names: Optional[dict]) -> str:
+    """Resolve a speaker key like 'S2' or 'Alice' using a {key: display_name} map."""
+    if names and names.get(label_):
+        return names[label_]
+    m = re.fullmatch(r"S(\d+)", label_ or "")
+    return f"Speaker {m[1]}" if m else (label_ or "")
+
+
+def replace_speaker_names(text: str, names: Optional[dict]) -> str:
+    """Replace speaker labels ('S2', 'Speaker 2', or custom keys) with user-assigned names."""
+    if not text:
+        return text or ""
+    names = names or {}
+    mapping = {}
+    for key, given in names.items():
+        if given:
+            mapping[key] = given
+            m = re.fullmatch(r"S(\d+)", key or "")
+            if m:
+                mapping[f"Speaker {m[1]}"] = given
+    out = re.sub(r"\bS(\d+)\b", lambda m: speaker_display_name(m[0], names), text)
+    extra_keys = [k for k in mapping if not re.fullmatch(r"S\d+", k)]
+    if extra_keys:
+        pattern = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted(extra_keys, key=len, reverse=True)) + r")\b")
+        out = pattern.sub(lambda m: mapping[m.group(0)], out)
+    return out
+
+
+def apply_names_to_notes(notes: dict, replacements: dict) -> dict:
+    """Apply {old_label_or_name: new_name} across a notes dict without altering timestamps."""
+    if not notes or not replacements:
+        return notes
+    keys = [k for k, v in replacements.items() if k and v and k != v]
+    if not keys:
+        return notes
+    pattern = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted(keys, key=len, reverse=True)) + r")\b")
+    sub = lambda s: pattern.sub(lambda m: replacements[m.group(0)], s) if isinstance(s, str) and s else s
+
+    out = dict(notes)
+    for k in ("main_point", "summary"):
+        if k in out:
+            out[k] = sub(out[k])
+    for k in ("key_points", "decisions", "open_questions", "next_steps"):
+        if isinstance(out.get(k), list):
+            out[k] = [{**item, "text": sub(item.get("text", ""))} for item in out[k]]
+    if isinstance(out.get("topics"), list):
+        out["topics"] = [{**item, "title": sub(item.get("title", ""))} for item in out["topics"]]
+    if isinstance(out.get("action_items"), list):
+        out["action_items"] = [
+            {**item, "who": sub(item.get("who", "")), "what": sub(item.get("what", ""))}
+            for item in out["action_items"]
+        ]
+    if isinstance(out.get("numbers"), list):
+        out["numbers"] = [{**item, "speaker": sub(item.get("speaker", ""))} for item in out["numbers"]]
+    return out
+
+
+def format_transcript(turns: List[dict], speakers: Optional[dict] = None) -> str:
     """turns: [{"speaker", "start", "text"}] in time order. A speaker's back-to-back turns join up."""
     lines: List[list] = []
     for t in turns:
         text = t["text"].strip()
         if not text:
             continue
-        if lines and lines[-1][1] == t["speaker"]:
+        who = speaker_display_name(t["speaker"], speakers) if speakers is not None else t["speaker"]
+        if lines and lines[-1][1] == who:
             lines[-1][2] += " " + text
         else:
-            lines.append([t["start"], t["speaker"], text])
+            lines.append([t["start"], who, text])
     return "\n".join(f"[{clock(start)}] {speaker}: {text}" for start, speaker, text in lines)
 
 

@@ -87,3 +87,37 @@ def test_search_handles_special_characters_gracefully(store):
     assert isinstance(store.search("AND OR NOT ()*^%"), list)
     assert isinstance(store.search(""), list)
     assert isinstance(store.search("   "), list)
+
+
+def test_rename_speakers_updates_notes_and_preserves_done_tasks(tmp_path):
+    from just_notes.store import Store
+
+    store = Store(tmp_path / "n.sqlite")
+    nid = store.add(
+        "Standup",
+        speakers={"S1": "", "S2": ""},
+        transcript=[{"speaker": "S1", "start": 0.0, "end": 2.0, "text": "Hi", "lang": "en"}],
+        notes={
+            "summary": "S1 and S2 agreed on launch.",
+            "decisions": [{"text": "Speaker 2 leads release.", "at": "0:01"}],
+            "action_items": [{"who": "S2", "what": "Deploy Graph API", "when": "Friday", "at": "0:02"}],
+            "open_questions": [],
+            "key_points": [],
+        },
+    )
+    store.set_task_done(nid, 0, True)
+
+    store.rename_speakers(nid, {"S1": "Sahas", "S2": "Sita"})
+    note = store.get(nid)
+    assert note["done_tasks"] == [0]
+    assert note["speakers"] == {"S1": "Sahas", "S2": "Sita"}
+    assert note["notes"]["summary"] == "Sahas and Sita agreed on launch."
+    assert note["notes"]["decisions"][0]["text"] == "Sita leads release."
+    assert note["notes"]["action_items"][0]["who"] == "Sita"
+
+    # Re-renaming updates previously stored name cleanly without losing done_tasks
+    store.rename_speakers(nid, {"S1": "Sahas", "S2": "Ram"})
+    note2 = store.get(nid)
+    assert note2["done_tasks"] == [0]
+    assert note2["notes"]["action_items"][0]["who"] == "Ram"
+    assert note2["notes"]["summary"] == "Sahas and Ram agreed on launch."

@@ -15,7 +15,7 @@ from ..audio.tts import SpeechSynthesizer, note_to_speech_briefing
 from ..live import turns
 from ..notes.summarize import to_markdown
 from . import icons
-from .widgets import (deadline, SPEAKER_COLORS, Card, button, clear, clock, eyebrow, label, lang_chip, seconds, speaker_name,
+from .widgets import (deadline, SPEAKER_COLORS, Card, button, clear, clock, dot, eyebrow, label, lang_chip, seconds, speaker_name,
                       when, with_names)
 
 
@@ -328,9 +328,29 @@ class NotePage(QWidget):
         inner.setContentsMargins(0, 10, 0, 0)
         inner.setSpacing(2)
         inner.addWidget(label("Transcript", size=14, bold=True))
-        if len(names) > 1:
-            inner.addWidget(label("Tap a speaker to give them a name.", "helpText"))
         order = sorted(names)
+        self._speaker_inputs = {}
+        if order:
+            rename_box = Card("surfaceRaised", spacing=6)
+            rename_box.box.addWidget(eyebrow("Speakers (rename to update notes & action items)"))
+            for i, s in enumerate(order):
+                s_row = QHBoxLayout()
+                s_row.setSpacing(8)
+                s_row.addWidget(dot(SPEAKER_COLORS[i % len(SPEAKER_COLORS)], 9))
+                edit = QLineEdit(names.get(s, ""))
+                edit.setPlaceholderText(speaker_name(s, {}))
+                edit.setMinimumWidth(140)
+
+                def _save_inline(spk=s, box=edit):
+                    new_val = box.text().strip()
+                    if new_val != (names.get(spk) or ""):
+                        self._apply_speaker_rename(spk, new_val)
+
+                edit.editingFinished.connect(_save_inline)
+                self._speaker_inputs[s] = edit
+                s_row.addWidget(edit, 1)
+                rename_box.box.addLayout(s_row)
+            inner.addWidget(rename_box)
         for turn in turns(note["transcript"] or []):
             color = SPEAKER_COLORS[order.index(turn["speaker"]) % len(SPEAKER_COLORS)] if turn["speaker"] in order else "#5F6368"
             head = QHBoxLayout()
@@ -354,6 +374,16 @@ class NotePage(QWidget):
         card.setMinimumWidth(320)
         return card
 
+    def _apply_speaker_rename(self, speaker: str, new_name: str) -> None:
+        note = self.store.get(self.note_id)
+        if not note:
+            return
+        names = dict(note["speakers"] or {})
+        names[speaker] = new_name.strip()
+        self.store.rename_speakers(self.note_id, names)
+        self.refresh()
+        self.changed.emit()
+
     def _name(self, speaker: str) -> None:
         note = self.store.get(self.note_id)
         if not note:
@@ -361,10 +391,7 @@ class NotePage(QWidget):
         names = dict(note["speakers"] or {})
         name, ok = QInputDialog.getText(self, "Name this speaker", f"Who is {speaker_name(speaker, names)}?", text=names.get(speaker, ""))
         if ok:
-            names[speaker] = name.strip()
-            self.store.update(self.note_id, speakers=names)
-            self.refresh()
-            self.changed.emit()
+            self._apply_speaker_rename(speaker, name)
 
     def _markdown(self) -> str:
         note = self.store.get(self.note_id)

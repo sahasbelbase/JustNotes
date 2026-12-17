@@ -13,6 +13,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy,
                                QVBoxLayout)
 
+from ..notes.summarize import replace_speaker_names, speaker_display_name
 from . import icons
 
 ASSETS = Path(__file__).parent / "assets"
@@ -201,10 +202,7 @@ def day_group(created: float) -> str:
 
 def speaker_name(label_: str, names: dict, you: Optional[str] = None) -> str:
     """"S2" -> the name the user gave, else "Speaker 2"."""
-    if names.get(label_):
-        return names[label_]
-    m = re.fullmatch(r"S(\d+)", label_ or "")
-    return f"Speaker {m[1]}" if m else (label_ or "")
+    return speaker_display_name(label_, names)
 
 
 def deadline(when: Optional[str]) -> str:
@@ -219,8 +217,8 @@ def deadline(when: Optional[str]) -> str:
 
 
 def with_names(text: str, names: dict) -> str:
-    """Speaker labels the notes model copied from the transcript ("S2 will...") shown as names."""
-    return re.sub(r"\bS(\d+)\b", lambda m: speaker_name(m[0], names), text or "")
+    """Speaker labels copied from the transcript ("S2", "Speaker 2", or custom labels) shown as names."""
+    return replace_speaker_names(text, names)
 
 
 def clear(layout: QLayout) -> None:

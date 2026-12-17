@@ -100,3 +100,20 @@ def test_notes_model_path_apple_intelligence(monkeypatch):
     s_default = Settings(notes_model="")
     assert pipeline.notes_model_path(s_default) == pipeline.Path(pipeline.APPLE_MODEL_NAME)
 
+
+def test_rewrite_notes_sends_renamed_speakers_to_model(tmp_path, monkeypatch):
+    store = _setup(tmp_path, monkeypatch)
+    nid = store.add(
+        "Team Sync",
+        speakers={"S1": "Sahas", "S2": "Sita"},
+        transcript=[
+            {"speaker": "S1", "start": 0.0, "end": 2.0, "text": "Who handles Graph API?", "lang": "en"},
+            {"speaker": "S2", "start": 2.5, "end": 5.0, "text": "I will do it.", "lang": "en"},
+        ],
+    )
+    writer = Writer()
+    pipeline.rewrite_notes(store, nid, Settings(), writer)
+    assert [t["speaker"] for t in writer.seen] == ["Sahas", "Sita"]
+    # Original transcript stored in SQLite retains original speaker keys for re-renaming
+    assert [t["speaker"] for t in store.get(nid)["transcript"]] == ["S1", "S2"]
+

@@ -29,7 +29,7 @@ from .text.scoring import has_devanagari
 from .notes.apple_fm import APPLE_MODEL_NAME, AppleModel, is_apple_fm_available
 from .notes.cloud import OpenAINotesModel
 from .notes.numbers import numbers_and_dates
-from .notes.summarize import CLOUD_SYSTEM, NotesError, NotesModel, extras, summarize
+from .notes.summarize import (CLOUD_SYSTEM, NotesError, NotesModel, extras, speaker_display_name, summarize)
 from .paths import app_data_dir, model_home
 from .settings import NOTES_MODEL_PREFERENCE, Settings, load_cloud_api_key
 from .store import Store
@@ -255,7 +255,11 @@ def rewrite_notes(store: Store, note_id: int, settings: Settings, writer: NotesW
     if note is None or not note["transcript"] or not _has_notes_backend(settings, path):
         return
     store.update(note_id, status="writing")
-    write_notes(store, note_id, note["transcript"], path, writer, progress, settings=settings)
+    names = note.get("speakers") or {}
+    named_transcript = [
+        {**t, "speaker": speaker_display_name(t["speaker"], names)} for t in note["transcript"]
+    ]
+    write_notes(store, note_id, named_transcript, path, writer, progress, settings=settings)
 
 
 def write_notes(store: Store, note_id: int, transcript: List[dict], path: Optional[Path], writer: NotesWriter,
