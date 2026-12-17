@@ -27,10 +27,11 @@ from .live import SAMPLE_RATE, Line
 from .stt.mixed import MIXED_TRANSLATE_MAX_WORDS
 from .text.scoring import has_devanagari
 from .notes.apple_fm import APPLE_MODEL_NAME, AppleModel, is_apple_fm_available
+from .notes.cloud import OpenAINotesModel
 from .notes.numbers import numbers_and_dates
 from .notes.summarize import NotesError, NotesModel, extras, summarize
 from .paths import app_data_dir, model_home
-from .settings import NOTES_MODEL_PREFERENCE, Settings
+from .settings import NOTES_MODEL_PREFERENCE, Settings, load_cloud_api_key
 from .store import Store
 
 
@@ -78,9 +79,53 @@ class NotesWriter:
         self._lock = threading.Lock()
         self._last_used = 0.0
 
-    def write(self, path: Path, transcript: List[dict]) -> tuple:
-        """(notes, model file name)."""
+    def _write_with_model(self, model, transcript_for_model: List[dict], original_transcript: List[dict], mode: str, model_label: str) -> tuple:
+        try:
+            data = summarize(model, transcript_for_model, approach=mode).data
+        except ValueError as e:  # longer than one call can read: read it in parts
+            if "doesn't fit" not in str(e):
+                raise
+            data = summarize(model, transcript_for_model, "chunked").data
+        try:
+            data.update(extras(model, transcript_for_model)[0])
+        except (NotesError, ValueError) as e:  # the core notes are still worth keeping
+            print(f"[Notes] main point and topics: {e}", file=sys.stderr)
+        data["numbers"] = numbers_and_dates(original_transcript)  # from what was said, not from a model
+        return data, model_label
+
+    def write(
+        self,
+        path: Optional[Path],
+        transcript: List[dict],
+        settings: Optional[Settings] = None,
+        api_key: Optional[str] = None,
+    ) -> tuple:
+        """(notes, model file name). Uses Cloud LLM when enabled & configured; falls back to local Qwen + model."""
         with self._lock:
+            self._last_used = time.time()
+            if settings is not None and settings.cloud_ai:
+                key = (api_key if api_key is not None else load_cloud_api_key()).strip()
+                if key and settings.cloud_model:
+                    cloud = OpenAINotesModel(
+                        api_key=key,
+                        model=settings.cloud_model,
+                        api_base=settings.cloud_api_base,
+                    )
+                    try:
+                        # Cloud LLM receives the full mixed transcript at once (no 40-word Qwen chunking).
+                        result = self._write_with_model(cloud, transcript, transcript, "single", settings.cloud_model)
+                        self._last_used = time.time()
+                        return result
+                    except (NotesError, ValueError, OSError) as e:
+                        print(f"[Notes] Cloud LLM failed, falling back to local model: {e}", file=sys.stderr)
+                        if path is None:
+                            raise NotesError(str(e)) from e
+                elif path is None:
+                    raise NotesError("Cloud AI is enabled but API key or model name is missing")
+
+            if path is None:
+                raise NotesError("No local notes model available")
+
             if self._model is None or getattr(self._model, "path", None) != path:
                 if self._model is not None and hasattr(self._model, "close"):
                     self._model.close()
@@ -89,22 +134,11 @@ class NotesWriter:
                     self._model = AppleModel()
                 else:
                     self._model = NotesModel(path)
-            self._last_used = time.time()
             english = self.english(transcript)
             mode = "chunked" if str(path) == APPLE_MODEL_NAME else "single"
-            try:
-                data = summarize(self._model, english, mode=mode).data
-            except ValueError as e:  # longer than one call can read: read it in parts
-                if "doesn't fit" not in str(e):
-                    raise
-                data = summarize(self._model, english, "chunked").data
-            try:
-                data.update(extras(self._model, english)[0])
-            except (NotesError, ValueError) as e:  # the core notes are still worth keeping
-                print(f"[Notes] main point and topics: {e}", file=sys.stderr)
-            data["numbers"] = numbers_and_dates(transcript)  # from what was said, not from a model
+            result = self._write_with_model(self._model, english, transcript, mode, path.name)
             self._last_used = time.time()
-            return data, path.name
+            return result
 
     def english(self, transcript: List[dict]) -> List[dict]:
         """The turns in English for the notes model. A run the translator can't do keeps the words as said."""
@@ -152,6 +186,12 @@ def sentence_runs(text: str, max_words: int = MIXED_TRANSLATE_MAX_WORDS) -> List
     return runs
 
 
+def _has_notes_backend(settings: Settings, path: Optional[Path]) -> bool:
+    if path is not None:
+        return True
+    return bool(settings.cloud_ai and settings.cloud_model and load_cloud_api_key())
+
+
 def finish_recording(store: Store, note_id: int, audio: np.ndarray, lines: List[Line], settings: Settings,
                      writer: NotesWriter, progress: Callable[[str], None] = lambda _: None) -> None:
     """Saves the transcript (and audio, if kept), then writes the notes. Runs on a worker thread.
@@ -171,11 +211,11 @@ def finish_recording(store: Store, note_id: int, audio: np.ndarray, lines: List[
         store.update(note_id, status="ready", notes={"summary": "Nothing was heard.", "key_points": [], "decisions": [], "action_items": []})
         return
     path = notes_model_path(settings)
-    if path is None:
+    if not _has_notes_backend(settings, path):
         store.update(note_id, status="failed")
         progress("No notes model on this Mac yet")
         return
-    write_notes(store, note_id, transcript, path, writer, progress)
+    write_notes(store, note_id, transcript, path, writer, progress, settings=settings)
 
 
 def rewrite_notes(store: Store, note_id: int, settings: Settings, writer: NotesWriter,
@@ -183,17 +223,20 @@ def rewrite_notes(store: Store, note_id: int, settings: Settings, writer: NotesW
     """"Write the notes again" (or "Try again" after a failure), from the saved transcript."""
     note = store.get(note_id)
     path = notes_model_path(settings)
-    if note is None or not note["transcript"] or path is None:
+    if note is None or not note["transcript"] or not _has_notes_backend(settings, path):
         return
     store.update(note_id, status="writing")
-    write_notes(store, note_id, note["transcript"], path, writer, progress)
+    write_notes(store, note_id, note["transcript"], path, writer, progress, settings=settings)
 
 
-def write_notes(store: Store, note_id: int, transcript: List[dict], path: Path, writer: NotesWriter,
-                progress: Callable[[str], None]) -> None:
+def write_notes(store: Store, note_id: int, transcript: List[dict], path: Optional[Path], writer: NotesWriter,
+                progress: Callable[[str], None], settings: Optional[Settings] = None) -> None:
     progress("Writing notes")
     try:
-        notes, model_name = writer.write(path, transcript)
+        if isinstance(writer, NotesWriter):
+            notes, model_name = writer.write(path, transcript, settings=settings)
+        else:
+            notes, model_name = writer.write(path, transcript)
         store.update(note_id, notes=notes, notes_model=model_name, status="ready")
         progress("Notes ready")
     except (NotesError, ValueError) as e:

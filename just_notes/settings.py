@@ -4,6 +4,7 @@ file never stops the app."""
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Optional
@@ -17,17 +18,62 @@ NOTES_MODEL_PREFERENCE = (
     "Qwen3.5-4B-Q8_0.gguf",
 )
 
+DEFAULT_CLOUD_API_BASE = "https://api.openai.com/v1"
+DEFAULT_CLOUD_MODEL = "gpt-4o-mini"
+
+
+def cloud_api_key_path() -> Path:
+    return app_data_dir() / "cloud_api_key"
+
+
+def load_cloud_api_key(path: Optional[Path] = None) -> str:
+    target = Path(path or cloud_api_key_path())
+    try:
+        return target.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def save_cloud_api_key(key: str, path: Optional[Path] = None) -> None:
+    """Persist the cloud API key in a dedicated file with owner-only (0600) permissions."""
+    target = Path(path or cloud_api_key_path())
+    cleaned = (key or "").strip()
+    if not cleaned:
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (cleaned + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(target)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+
 
 @dataclass
 class Settings:
     language: str = "mixed"  # mixed | ne | en
-    listen_to: str = "room"  # room | room_and_call (call audio needs the macOS helper, not built yet)
+    listen_to: str = "room"  # room | room_and_call
     notes_model: str = ""  # a file in local-ai/; "" = the first of NOTES_MODEL_PREFERENCE on this Mac
     keep_audio: str = "always"  # always | 30_days | never
     appearance: str = "system"  # system | light | dark
     open_at_login: bool = False
-    names_and_words: str = ""  # spelled right in transcripts and notes
-    cloud_ai: bool = False  # off: nothing leaves this Mac
+    names_and_words: str = ""  # custom glossary: spelled right in transcripts and notes
+    cloud_ai: bool = False  # off by default: nothing leaves this device
+    cloud_api_base: str = DEFAULT_CLOUD_API_BASE
+    cloud_model: str = DEFAULT_CLOUD_MODEL
     voice_engine: str = "system"  # system | remote_cloned
     voice_cloner_url: str = ""  # Kaggle or remote OmniVoice URL
 

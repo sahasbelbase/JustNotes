@@ -7,12 +7,13 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from ..paths import app_data_dir, model_home
 from ..notes.apple_fm import APPLE_MODEL_NAME, is_apple_fm_available
-from ..settings import NOTES_MODEL_PREFERENCE
+from ..settings import (DEFAULT_CLOUD_API_BASE, DEFAULT_CLOUD_MODEL, NOTES_MODEL_PREFERENCE,
+                        load_cloud_api_key, save_cloud_api_key)
 from . import icons
 from .widgets import Card, button, clear, dot, eyebrow, label
 
@@ -296,19 +297,97 @@ class SettingsPage(QWidget):
                                                         "no dashes or semicolons, no filler.", wrap=True)))
         box.addWidget(card)
 
+        cloud = Card()
+        cloud.box.addWidget(eyebrow("Cloud LLM (optional)"))
+        warn = Card("surfaceRaised")
+        warn.box.addWidget(label(
+            "Warning: When Cloud LLM is turned on, your full meeting transcript leaves this device and is sent "
+            "to the API endpoint below. Meetings can hold company secrets, so check that your company is fine "
+            "with that API. Local Qwen + on-device notes are used automatically as an offline fallback.",
+            "helpText",
+            wrap=True,
+        ))
+        cloud.box.addWidget(warn)
+
+        cloud_toggle = QCheckBox("Use OpenAI-compatible cloud LLM for final notes (off by default)")
+        cloud_toggle.setChecked(bool(self.settings.cloud_ai))
+
+        base_edit = QLineEdit(self.settings.cloud_api_base or DEFAULT_CLOUD_API_BASE)
+        base_edit.setPlaceholderText(DEFAULT_CLOUD_API_BASE)
+        base_edit.setMinimumWidth(340)
+        base_edit.editingFinished.connect(
+            lambda: self._save(cloud_api_base=base_edit.text().strip() or DEFAULT_CLOUD_API_BASE)
+        )
+
+        model_edit = QLineEdit(self.settings.cloud_model or DEFAULT_CLOUD_MODEL)
+        model_edit.setPlaceholderText(DEFAULT_CLOUD_MODEL)
+        model_edit.setMinimumWidth(340)
+        model_edit.editingFinished.connect(
+            lambda: self._save(cloud_model=model_edit.text().strip() or DEFAULT_CLOUD_MODEL)
+        )
+
+        key_edit = QLineEdit(load_cloud_api_key())
+        key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        key_edit.setPlaceholderText("sk-...")
+        key_edit.setMinimumWidth(340)
+        key_status = label("Stored with owner-only permissions (0600) on this device.", "helpText")
+
+        def _save_key():
+            save_cloud_api_key(key_edit.text())
+            has_key = bool(key_edit.text().strip())
+            key_status.setText(
+                "Saved with owner-only permissions (0600)." if has_key else "API key cleared."
+            )
+
+        key_edit.editingFinished.connect(_save_key)
+
+        def _toggle_cloud(checked: bool):
+            self._save(cloud_ai=checked)
+            self._refresh_privacy()
+
+        cloud_toggle.toggled.connect(_toggle_cloud)
+        cloud.box.addWidget(_row("Cloud notes", cloud_toggle,
+                                 "Sends the whole mixed transcript at once instead of 40-word local chunks."))
+        cloud.box.addWidget(_row("API base URL", base_edit,
+                                 "OpenAI or any OpenAI-compatible /v1 endpoint."))
+        cloud.box.addWidget(_row("Model name", model_edit,
+                                 "For example: gpt-4o-mini, gpt-4o, or claude/gemini via a compatible proxy."))
+        cloud.box.addWidget(_row("API key", key_edit))
+        cloud.box.addWidget(_row("", key_status))
+        box.addWidget(cloud)
+
+    def _refresh_privacy(self) -> None:
+        if not hasattr(self, "_privacy_title") or not hasattr(self, "_privacy_body"):
+            return
+        if self.settings.cloud_ai:
+            self._privacy_title.setText("Cloud LLM is enabled for final notes")
+            self._privacy_body.setText(
+                "Audio stays on this device, and speech recognition still runs locally. When writing final notes, "
+                "the transcript is sent to your configured OpenAI-compatible API. Meetings can hold company secrets, "
+                "so verify your company approves that API. Turn off Cloud LLM in Note writing to keep 100% offline."
+            )
+            self._privacy_lock.setPixmap(icons.pixmap("lock", color="#F59E0B", size=20))
+        else:
+            self._privacy_title.setText("Everything stays on this Mac")
+            self._privacy_body.setText(
+                "Audio, transcripts and notes are kept here and nothing is sent anywhere while Cloud LLM is off."
+            )
+            self._privacy_lock.setPixmap(icons.pixmap("lock", color="#10B981", size=20))
+
     def _privacy(self, box) -> None:
         card = Card()
         row = QHBoxLayout()
-        lock = QLabel()
-        lock.setPixmap(icons.pixmap("lock", color="#10B981", size=20))
-        row.addWidget(lock, 0, Qt.AlignmentFlag.AlignTop)
+        self._privacy_lock = QLabel()
+        row.addWidget(self._privacy_lock, 0, Qt.AlignmentFlag.AlignTop)
         text = QVBoxLayout()
-        text.addWidget(label("Everything stays on this Mac", bold=True))
-        text.addWidget(label("Audio, transcripts and notes are kept here and nothing is sent anywhere. "
-                             "Just Notes has no cloud features.", "helpText", wrap=True))
+        self._privacy_title = label("", bold=True)
+        self._privacy_body = label("", "helpText", wrap=True)
+        text.addWidget(self._privacy_title)
+        text.addWidget(self._privacy_body)
         row.addLayout(text, 1)
         card.box.addLayout(row)
         box.addWidget(card)
+        self._refresh_privacy()
 
     def _downloads(self, box) -> None:
         card = Card()
