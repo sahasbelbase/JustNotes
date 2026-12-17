@@ -79,18 +79,38 @@ class NotesWriter:
         self._lock = threading.Lock()
         self._last_used = 0.0
 
-    def _write_with_model(self, model, transcript_for_model: List[dict], original_transcript: List[dict], mode: str, model_label: str) -> tuple:
+    def _write_with_model(
+        self,
+        model,
+        transcript_for_model: List[dict],
+        original_transcript: List[dict],
+        mode: str,
+        model_label: str,
+        glossary: str = "",
+    ) -> tuple:
         unified = bool(getattr(model, "prefers_unified_notes", False))
         sys_prompt = CLOUD_SYSTEM if unified else None
         try:
-            data = summarize(model, transcript_for_model, approach=mode, system_prompt=sys_prompt).data
+            data = summarize(
+                model,
+                transcript_for_model,
+                approach=mode,
+                system_prompt=sys_prompt,
+                glossary=glossary,
+            ).data
         except ValueError as e:  # longer than one call can read: read it in parts
             if "doesn't fit" not in str(e):
                 raise
-            data = summarize(model, transcript_for_model, "chunked", system_prompt=sys_prompt).data
+            data = summarize(
+                model,
+                transcript_for_model,
+                "chunked",
+                system_prompt=sys_prompt,
+                glossary=glossary,
+            ).data
         if not unified:
             try:
-                extra_data = extras(model, transcript_for_model)[0]
+                extra_data = extras(model, transcript_for_model, glossary=glossary)[0]
                 for k, v in extra_data.items():
                     if k not in data or not data[k]:
                         data[k] = v
@@ -107,6 +127,7 @@ class NotesWriter:
         api_key: Optional[str] = None,
     ) -> tuple:
         """(notes, model file name). Uses Cloud LLM when enabled & configured; falls back to local Qwen + model."""
+        glossary = settings.names_and_words if settings is not None else ""
         with self._lock:
             self._last_used = time.time()
             if settings is not None and settings.cloud_ai:
@@ -119,7 +140,9 @@ class NotesWriter:
                     )
                     try:
                         # Cloud LLM receives the full mixed transcript at once (no 40-word Qwen chunking).
-                        result = self._write_with_model(cloud, transcript, transcript, "single", settings.cloud_model)
+                        result = self._write_with_model(
+                            cloud, transcript, transcript, "single", settings.cloud_model, glossary=glossary
+                        )
                         self._last_used = time.time()
                         return result
                     except (NotesError, ValueError, OSError) as e:
@@ -142,7 +165,7 @@ class NotesWriter:
                     self._model = NotesModel(path)
             english = self.english(transcript)
             mode = "chunked" if str(path) == APPLE_MODEL_NAME else "single"
-            result = self._write_with_model(self._model, english, transcript, mode, path.name)
+            result = self._write_with_model(self._model, english, transcript, mode, path.name, glossary=glossary)
             self._last_used = time.time()
             return result
 

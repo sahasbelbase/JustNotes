@@ -80,3 +80,45 @@ def test_normalize_keeps_open_questions_when_returned():
         turns,
     )
     assert n["open_questions"] == [{"text": "Should we upgrade Graph API before launch?", "at": "0:10"}]
+
+
+def test_custom_glossary_is_parsed_and_fed_to_notes_prompt():
+    terms = s.glossary_terms("Wispr Flow, Graph API\nWispr Flow\nSahas, Sita")
+    assert terms == ["Wispr Flow", "Graph API", "Sahas", "Sita"]
+
+    prompt = s.with_glossary(s.SYSTEM, "Wispr Flow\nGraph API")
+    assert "Wispr Flow" in prompt and "Graph API" in prompt
+    assert s.with_glossary(s.SYSTEM, "") == s.SYSTEM
+
+
+def test_pipeline_passes_settings_glossary_to_notes_model(tmp_path, monkeypatch):
+    from just_notes import pipeline
+    from just_notes.settings import Settings
+
+    seen_systems = []
+
+    class FakeLocal:
+        def __init__(self, path):
+            self.path = path
+
+        def notes(self, system, user, max_tokens=1500):
+            seen_systems.append(system)
+            return {
+                "summary": "Discussed Wispr Flow and Graph API.",
+                "key_points": [],
+                "decisions": [],
+                "action_items": [],
+                "open_questions": [],
+            }, s.CallStats(calls=1), "{}"
+
+    monkeypatch.setattr(pipeline, "NotesModel", FakeLocal)
+    model_path = tmp_path / "m.gguf"
+    model_path.write_bytes(b"x")
+
+    writer = pipeline.NotesWriter()
+    settings = Settings(names_and_words="Wispr Flow, Graph API, Sahas")
+    transcript = [{"speaker": "S1", "start": 0.0, "end": 3.0, "text": "We use Graph API.", "lang": "en"}]
+    writer.write(model_path, transcript, settings=settings)
+
+    assert seen_systems
+    assert all("Wispr Flow" in sys_p and "Graph API" in sys_p and "Sahas" in sys_p for sys_p in seen_systems)

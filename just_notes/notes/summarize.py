@@ -364,18 +364,46 @@ def normalize_extras(data: dict, turns: List[dict]) -> dict:
             "next_steps": items("next_steps", "text")}
 
 
-def extras(model: NotesModel, turns: List[dict], chunk_minutes: float = 20.0) -> tuple:
+def glossary_terms(raw) -> List[str]:
+    """Parse newline- or comma-separated glossary terms, preserving order without duplicates."""
+    if not raw:
+        return []
+    items = raw if isinstance(raw, (list, tuple)) else re.split(r"[\n,]+", str(raw))
+    seen = set()
+    out: List[str] = []
+    for item in items:
+        term = str(item).strip()
+        if term and term.lower() not in seen:
+            seen.add(term.lower())
+            out.append(term)
+    return out
+
+
+def with_glossary(prompt: str, glossary=None) -> str:
+    """Append custom glossary instructions to a notes system prompt when terms are provided."""
+    terms = glossary_terms(glossary)
+    if not terms:
+        return prompt
+    return (
+        f"{prompt}\n\n"
+        "Custom glossary (use these exact spellings for product names, technical terms, and team members "
+        "when correcting speech-recognition errors):\n- " + "\n- ".join(terms)
+    )
+
+
+def extras(model: NotesModel, turns: List[dict], chunk_minutes: float = 20.0, glossary=None) -> tuple:
     """(main point, topics, open questions, next steps; CallStats). A meeting too long for one call is read
     in parts and the parts' answers are joined (the main point comes from the first part's and the merge)."""
+    prompt = with_glossary(EXTRAS, glossary)
     try:
-        data, stats, _ = model.notes(EXTRAS, format_transcript(turns), max_tokens=900)
+        data, stats, _ = model.notes(prompt, format_transcript(turns), max_tokens=900)
         return normalize_extras(data, turns), stats
     except ValueError as e:
         if "doesn't fit" not in str(e):
             raise
     total, joined = CallStats(), {"main_point": "", "topics": [], "open_questions": [], "next_steps": []}
     for part in chunks(turns, chunk_minutes):
-        data, stats, _ = model.notes(EXTRAS, format_transcript(part), max_tokens=700)
+        data, stats, _ = model.notes(prompt, format_transcript(part), max_tokens=700)
         total.add(stats)
         got = normalize_extras(data, part)
         joined["main_point"] = joined["main_point"] or got["main_point"]
@@ -390,8 +418,9 @@ def summarize(
     approach: str = "single",
     chunk_minutes: float = 10.0,
     system_prompt: Optional[str] = None,
+    glossary=None,
 ) -> Notes:
-    prompt = system_prompt or SYSTEM
+    prompt = with_glossary(system_prompt or SYSTEM, glossary)
     if approach == "single":
         data, stats, raw = model.notes(prompt, format_transcript(turns))
         out = normalize(data, turns)
@@ -410,7 +439,7 @@ def summarize(
         raws.append(raw)
         parts.append({"from": clock(part[0]["start"]), "to": clock(part[-1].get("end", part[-1]["start"])),
                       "notes": normalize(data, part)})
-    data, stats, raw = model.notes(MERGE, json.dumps(parts, ensure_ascii=False))
+    data, stats, raw = model.notes(with_glossary(MERGE, glossary), json.dumps(parts, ensure_ascii=False))
     total.add(stats)
     raws.append(raw)
     return Notes(normalize(data, turns), total, raws)

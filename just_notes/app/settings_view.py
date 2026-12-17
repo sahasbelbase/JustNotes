@@ -7,8 +7,8 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from ..paths import app_data_dir, model_home
 from ..notes.apple_fm import APPLE_MODEL_NAME, is_apple_fm_available
@@ -296,6 +296,21 @@ class SettingsPage(QWidget):
         card.box.addWidget(_row("How notes read", label("Notes keep what was said and never flip a \"not\". Plain sentences, "
                                                         "no dashes or semicolons, no filler.", wrap=True)))
         box.addWidget(card)
+
+        glossary_card = Card()
+        glossary_card.box.addWidget(eyebrow("Custom glossary"))
+        glossary_edit = QPlainTextEdit(self.settings.names_and_words or "")
+        glossary_edit.setPlaceholderText("Wispr Flow\nGraph API\nJust Notes\nSahas, Sita, Ram")
+        glossary_edit.setFixedHeight(96)
+        glossary_edit.setMinimumWidth(340)
+        glossary_edit.textChanged.connect(lambda: self._save(names_and_words=glossary_edit.toPlainText()))
+        glossary_card.box.addWidget(_row(
+            "Names & terms",
+            glossary_edit,
+            "Product names, APIs (e.g. Graph API, Wispr Flow), and team member names—one per line or comma-separated. "
+            "Fed to the notes prompt so speech errors don't mangle them.",
+        ))
+        box.addWidget(glossary_card)
 
         cloud = Card()
         cloud.box.addWidget(eyebrow("Cloud LLM (optional)"))
