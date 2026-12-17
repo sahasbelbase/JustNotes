@@ -36,6 +36,7 @@ from ..audio.voice_profile import (
     VoiceProfile,
     build_voice_profile,
     clean_take_audio,
+    save_team_voiceprint,
 )
 from ..recorder import MicRecorder
 from . import icons
@@ -296,6 +297,128 @@ class VoiceEnrollDialog(QDialog):
             sd.stop()
         except Exception:
             pass
+        if self.is_recording and self.mic:
+            self.mic.stop()
+        super().closeEvent(event)
+
+
+class TeamEnrollDialog(QDialog):
+    """~15-second voiceprint enrollment for a team member."""
+
+    enrolled = Signal(object)  # emits TeamVoiceprint
+
+    TARGET_SEC = 15.0
+
+    def __init__(self, recognizer: Optional[SpeakerRecognizer] = None, parent=None, default_name: str = ""):
+        super().__init__(parent)
+        self.recognizer = recognizer or SpeakerRecognizer()
+        self.mic: Optional[MicRecorder] = None
+        self.audio: Optional[np.ndarray] = None
+        self.is_recording = False
+        self._start_time = 0.0
+
+        self.setWindowTitle("Enroll team member voice")
+        self.setMinimumWidth(520)
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(12)
+
+        layout.addWidget(label("Team Member Voice Enrollment", size=18, bold=True))
+        layout.addWidget(
+            label(
+                "Have the team member speak naturally for about 15 seconds (English, Nepali, or mixed). "
+                "Just Notes stores a CAM++ voiceprint locally and only labels them when confident.",
+                "helpText",
+                wrap=True,
+            )
+        )
+
+        name_row = QHBoxLayout()
+        name_row.addWidget(label("Team member name:", bold=True))
+        self.name_input = QLineEdit(default_name)
+        self.name_input.setPlaceholderText("e.g. Prabhav")
+        self.name_input.setMinimumWidth(220)
+        name_row.addWidget(self.name_input, 1)
+        layout.addLayout(name_row)
+
+        card = Card()
+        card.box.addWidget(
+            label(
+                "Sample prompt: \"Hi, I'm [Name]. Today we are reviewing our goals, action items, "
+                "and deadlines for this week's sprint.\"",
+                wrap=True,
+            )
+        )
+        self.meter = QProgressBar()
+        self.meter.setRange(0, 100)
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(6)
+        card.box.addWidget(self.meter)
+        self.status_lbl = label("Ready — aim for ~15 seconds of clear speech.", "helpText")
+        card.box.addWidget(self.status_lbl)
+        layout.addWidget(card)
+
+        btns = QHBoxLayout()
+        self.record_btn = button("Start ~15s recording", "primaryBtn", icon="mic", icon_color="#FFFFFF", on_click=self._toggle)
+        self.save_btn = button("Save voiceprint", "primaryBtn", icon="check", icon_color="#FFFFFF", on_click=self._save)
+        self.save_btn.setEnabled(False)
+        btns.addWidget(self.record_btn)
+        btns.addStretch()
+        btns.addWidget(button("Cancel", on_click=self.reject))
+        btns.addWidget(self.save_btn)
+        layout.addLayout(btns)
+
+        self.timer = QTimer(self, interval=60)
+        self.timer.timeout.connect(self._poll)
+
+    def _toggle(self) -> None:
+        if not self.is_recording:
+            try:
+                self.mic = MicRecorder()
+                self.mic.start()
+            except Exception as e:
+                self.status_lbl.setText(f"Microphone error: {e}")
+                return
+            self.is_recording = True
+            self._start_time = time.time()
+            self.record_btn.setText("Stop recording")
+            self.save_btn.setEnabled(False)
+            self.timer.start()
+        else:
+            self.is_recording = False
+            self.timer.stop()
+            if self.mic:
+                self.audio = self.mic.stop()
+                self.mic = None
+            dur = len(self.audio) / SAMPLE_RATE if self.audio is not None else 0.0
+            self.record_btn.setText("Record again")
+            self.meter.setValue(0)
+            self.status_lbl.setText(f"Recorded {dur:.1f}s. Ready to save.")
+            self.save_btn.setEnabled(dur >= 1.2)
+
+    def _poll(self) -> None:
+        if not self.is_recording or not self.mic:
+            return
+        db = self.mic.level_db
+        self.meter.setValue(int(max(0.0, min(100.0, (db + 60.0) * 2.0))))
+        dur = time.time() - self._start_time
+        self.status_lbl.setText(f"Recording… {dur:.1f}s / {self.TARGET_SEC:.0f}s")
+
+    def _save(self) -> None:
+        if self.audio is None:
+            return
+        name = self.name_input.text().strip()
+        tv, err = save_team_voiceprint(name, self.audio, recognizer=self.recognizer, source="enrolled")
+        if tv is None:
+            self.status_lbl.setText(err)
+            return
+        self.enrolled.emit(tv)
+        self.accept()
+
+    def closeEvent(self, event) -> None:
+        self.timer.stop()
         if self.is_recording and self.mic:
             self.mic.stop()
         super().closeEvent(event)

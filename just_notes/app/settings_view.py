@@ -187,6 +187,10 @@ class SettingsPage(QWidget):
         self._populate_voice_card(card)
         box.addWidget(card)
 
+        team_card = Card()
+        self._populate_team_card(team_card)
+        box.addWidget(team_card)
+
     def _play_clip(self, path: Path) -> None:
         try:
             import sounddevice as sd
@@ -268,6 +272,46 @@ class SettingsPage(QWidget):
         _, _, recognizer = self.engines.get()
         dlg = VoiceEnrollDialog(recognizer=recognizer, parent=self)
         dlg.enrolled.connect(lambda _: self._populate_voice_card(card))
+        dlg.exec()
+
+    def _populate_team_card(self, card: Card) -> None:
+        from ..audio.voice_profile import delete_team_voiceprint, list_team_voiceprints
+
+        clear(card.box)
+        card.box.addWidget(eyebrow("Team voiceprints (~15s enrollment)"))
+        card.box.addWidget(label(
+            "Enroll teammates once so in-room meetings label them automatically. "
+            "If no voice matches confidently, segments stay \"Unknown speaker\"—never guessed.",
+            "helpText",
+            wrap=True,
+        ))
+        members = list_team_voiceprints()
+        if not members:
+            card.box.addWidget(_row("Team members", label("None enrolled yet.", "helpText")))
+        else:
+            for tv in members:
+                row = QHBoxLayout()
+                row.setContentsMargins(0, 4, 0, 4)
+                row.addWidget(dot("#10B981", 8))
+                info = f"{tv.name}" + (f" · {tv.duration_sec:.0f}s" if tv.duration_sec else "")
+                row.addWidget(label(info, bold=True))
+                row.addStretch()
+                rm = QPushButton("Remove")
+                rm.setObjectName("chipBtn")
+                rm.setCursor(Qt.CursorShape.PointingHandCursor)
+                rm.clicked.connect(lambda _=False, n=tv.name: (delete_team_voiceprint(n), self._populate_team_card(card)))
+                row.addWidget(rm)
+                card.box.addLayout(row)
+
+        add_btn = button("Add team member (~15s)", on_click=lambda: self._open_team_enrollment(card))
+        card.box.addWidget(_row("Enroll", add_btn))
+
+    def _open_team_enrollment(self, card: Card) -> None:
+        from .voice_enroll_dialog import TeamEnrollDialog
+
+        _, _, recognizer = self.engines.get()
+        dlg = TeamEnrollDialog(recognizer=recognizer, parent=self)
+        dlg.enrolled.connect(lambda _: self._populate_team_card(card))
         dlg.exec()
 
     def _languages(self, box) -> None:

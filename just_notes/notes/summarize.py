@@ -132,9 +132,11 @@ def clock(seconds: float) -> str:
 
 
 def speaker_display_name(label_: str, names: Optional[dict]) -> str:
-    """Resolve a speaker key like 'S2' or 'Alice' using a {key: display_name} map."""
+    """Resolve a speaker key like 'S2', 'U1', or 'Alice' using a {key: display_name} map."""
     if names and names.get(label_):
         return names[label_]
+    if re.fullmatch(r"U\d+", label_ or ""):
+        return "Unknown speaker"
     m = re.fullmatch(r"S(\d+)", label_ or "")
     return f"Speaker {m[1]}" if m else (label_ or "")
 

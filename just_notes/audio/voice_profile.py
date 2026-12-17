@@ -53,6 +53,10 @@ def voice_profile_dir() -> Path:
     return app_data_dir() / "voice_profile"
 
 
+def team_voiceprints_dir() -> Path:
+    return app_data_dir() / "voice_profiles"
+
+
 def just_talk_voice_profile_dir() -> Path:
     return _support_dir("JustTalk") / "voice_profile"
 
@@ -291,3 +295,185 @@ def build_voice_profile(
     )
     profile.save(base)
     return profile, ""
+
+
+def _slugify(name: str) -> str:
+    import re
+
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (name or "").strip().lower()).strip("_")
+    return slug or "speaker"
+
+
+@dataclass
+class TeamVoiceprint:
+    """Enrolled team member voiceprint (~15 s speech -> 512-d CAM++ embedding)."""
+
+    name: str
+    embedding: List[float] = field(default_factory=list)
+    threshold: float = 0.62
+    updated: str = ""
+    duration_sec: float = 0.0
+    source: str = "enrolled"  # enrolled | quick_enroll | corrected
+
+    @property
+    def embedding_array(self) -> Optional[np.ndarray]:
+        if not self.embedding:
+            return None
+        arr = np.array(self.embedding, dtype=np.float32)
+        norm = float(np.linalg.norm(arr))
+        return (arr / norm) if norm > 1e-6 else arr
+
+
+def list_team_voiceprints(base_dir: Optional[Path] = None) -> List[TeamVoiceprint]:
+    """List all enrolled team voiceprints saved in voice_profiles/."""
+    base = base_dir or team_voiceprints_dir()
+    if not base.exists():
+        return []
+    out: List[TeamVoiceprint] = []
+    for p in sorted(base.glob("*.json")):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if d.get("name") and isinstance(d.get("embedding"), list):
+                out.append(
+                    TeamVoiceprint(
+                        name=str(d["name"]),
+                        embedding=d["embedding"],
+                        threshold=float(d.get("threshold", 0.62)),
+                        updated=str(d.get("updated", "")),
+                        duration_sec=float(d.get("duration_sec", 0.0)),
+                        source=str(d.get("source", "enrolled")),
+                    )
+                )
+        except Exception:
+            continue
+    return out
+
+
+def load_team_voiceprints(base_dir: Optional[Path] = None, include_primary: bool = True) -> Dict[str, np.ndarray]:
+    """Return {speaker_name: normalized_512d_embedding} for all enrolled team members."""
+    profiles: Dict[str, np.ndarray] = {}
+    if include_primary and base_dir is None:
+        primary = VoiceProfile.load()
+        if primary is not None and primary.embedding_array is not None:
+            profiles[primary.name or "Me"] = primary.embedding_array
+    for tv in list_team_voiceprints(base_dir):
+        arr = tv.embedding_array
+        if arr is not None:
+            profiles[tv.name] = arr
+    return profiles
+
+
+def save_team_voiceprint(
+    name: str,
+    audio_or_emb: np.ndarray,
+    recognizer: Optional[SpeakerRecognizer] = None,
+    threshold: float = 0.62,
+    base_dir: Optional[Path] = None,
+    source: str = "enrolled",
+) -> Tuple[Optional[TeamVoiceprint], str]:
+    """Enroll a teammate from ~15s audio (or a pre-computed 512-d embedding) and persist to voice_profiles/."""
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return None, "Please enter a name for this speaker."
+
+    arr = np.asarray(audio_or_emb, dtype=np.float32).ravel()
+    duration_sec = 0.0
+    if arr.ndim == 1 and len(arr) <= 1024 and len(arr) >= 4:
+        # Pre-computed embedding
+        norm = float(np.linalg.norm(arr))
+        if norm <= 1e-6:
+            return None, "Voiceprint embedding is empty."
+        final_emb = (arr / norm).astype(np.float32)
+    else:
+        if recognizer is None:
+            recognizer = SpeakerRecognizer()
+        cleaned = clean_take_audio(arr, sr=SAMPLE_RATE)
+        duration_sec = round(len(cleaned) / SAMPLE_RATE, 2)
+        if duration_sec < MIN_AUDIO_SECONDS:
+            return None, f"Recording is too short ({duration_sec:.1f}s). Speak for at least {MIN_AUDIO_SECONDS:.1f}s (15s recommended)."
+        # Extract embeddings across ~5s sub-windows for stability over a ~15s sample
+        win = SAMPLE_RATE * 5
+        embs = []
+        if len(cleaned) >= win:
+            for start in range(0, len(cleaned) - SAMPLE_RATE + 1, win):
+                seg = cleaned[start : start + win]
+                if len(seg) >= SAMPLE_RATE:
+                    e = recognizer.extract_embedding(seg)
+                    if e is not None:
+                        embs.append(e)
+        if not embs:
+            e = recognizer.extract_embedding(cleaned)
+            if e is not None:
+                embs.append(e)
+        if not embs:
+            return None, "Could not extract CAM++ voice features from the audio."
+        mean_emb = np.mean(embs, axis=0)
+        norm = float(np.linalg.norm(mean_emb))
+        final_emb = (mean_emb / norm).astype(np.float32) if norm > 1e-6 else embs[0]
+
+    tv = TeamVoiceprint(
+        name=clean_name,
+        embedding=final_emb.tolist(),
+        threshold=threshold,
+        updated=datetime.now().isoformat(timespec="seconds"),
+        duration_sec=duration_sec,
+        source=source,
+    )
+    base = base_dir or team_voiceprints_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    target = base / f"{_slugify(clean_name)}.json"
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(asdict(tv), indent=2), encoding="utf-8")
+    tmp.replace(target)
+    return tv, ""
+
+
+def delete_team_voiceprint(name: str, base_dir: Optional[Path] = None) -> bool:
+    base = base_dir or team_voiceprints_dir()
+    if not base.exists():
+        return False
+    removed = False
+    for p in list(base.glob("*.json")):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if d.get("name") == name or p.stem == _slugify(name):
+                p.unlink(missing_ok=True)
+                removed = True
+        except Exception:
+            continue
+    return removed
+
+
+def match_voiceprint(
+    emb: Optional[np.ndarray],
+    voiceprints: Dict[str, np.ndarray],
+    threshold: float = 0.62,
+    min_margin: float = 0.04,
+) -> Tuple[Optional[str], float]:
+    """Match an embedding against enrolled voiceprints. Returns (None, score) if not confident—never guesses."""
+    if emb is None or not voiceprints:
+        return None, 0.0
+    norm = float(np.linalg.norm(emb))
+    if norm <= 1e-6:
+        return None, 0.0
+    unit = emb / norm
+
+    scores: List[Tuple[str, float]] = []
+    for name, ref in voiceprints.items():
+        if ref is None or len(ref) != len(unit):
+            continue
+        rn = float(np.linalg.norm(ref))
+        if rn <= 1e-6:
+            continue
+        sim = float(np.dot(unit, ref / rn))
+        scores.append((name, sim))
+    if not scores:
+        return None, 0.0
+
+    scores.sort(key=lambda x: x[1], reverse=True)
+    best_name, best_sim = scores[0]
+    if best_sim < threshold:
+        return None, round(max(0.0, best_sim), 3)
+    if len(scores) > 1 and (best_sim - scores[1][1]) < min_margin and scores[1][1] >= threshold * 0.9:
+        return None, round(max(0.0, best_sim), 3)
+    return best_name, round(best_sim, 3)

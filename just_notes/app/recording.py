@@ -176,15 +176,17 @@ class RecordingPage(QWidget):
             self.engine_note.setText(problem)
             return
         kriti, english, recognizer = self.engines.get()
-        from ..audio.voice_profile import VoiceProfile
+        from ..audio.voice_profile import VoiceProfile, load_team_voiceprints
 
         profile = VoiceProfile.load()
+        team_profiles = load_team_voiceprints()
         speakers = None
         if recognizer:
             speakers = Speakers(
                 recognizer,
                 enrolled_name=profile.name if profile else "",
                 enrolled_emb=profile.embedding_array if profile else None,
+                enrolled_profiles=team_profiles or None,
             )
         self.live = LiveTranscriber(
             kriti if lang != "en" else None,
