@@ -18,8 +18,7 @@ from typing import List, Optional
 import numpy as np
 
 from ..paths import app_data_dir
-
-SAMPLE_RATE = 16000
+from .source import SAMPLE_RATE, AudioChunk
 
 
 def get_call_audio_bin() -> Optional[Path]:
@@ -71,8 +70,10 @@ def is_call_audio_available() -> bool:
 class CallAudioRecorder:
     """Streams and records online call / system audio at 16 kHz mono float32."""
 
-    def __init__(self):
-        self._chunks: List[np.ndarray] = []
+    def __init__(self, speaker: Optional[str] = None):
+        self.speaker = speaker
+        self._chunks: List[AudioChunk] = []
+        self._total_samples = 0
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
         self._thread: Optional[threading.Thread] = None
@@ -126,17 +127,23 @@ class CallAudioRecorder:
                 self.level_db = float(20 * np.log10(rms))
                 if not self.paused:
                     with self._lock:
-                        self._chunks.append(arr.copy())
+                        start = self._total_samples / SAMPLE_RATE
+                        self._total_samples += len(arr)
+                        self._chunks.append(AudioChunk(samples=arr.copy(), start=start, speaker=self.speaker))
             except Exception:
                 break
 
+    def chunks(self) -> List[AudioChunk]:
+        with self._lock:
+            return list(self._chunks)
+
     def audio(self) -> np.ndarray:
         with self._lock:
-            return np.concatenate(self._chunks) if self._chunks else np.zeros(0, np.float32)
+            return np.concatenate([c.samples for c in self._chunks]) if self._chunks else np.zeros(0, np.float32)
 
     def seconds(self) -> float:
         with self._lock:
-            return sum(len(c) for c in self._chunks) / SAMPLE_RATE
+            return self._total_samples / SAMPLE_RATE
 
     def stop(self) -> np.ndarray:
         self._running = False
@@ -150,3 +157,6 @@ class CallAudioRecorder:
                 pass
             self._proc = None
         return self.audio()
+
+
+SystemAudioSource = CallAudioRecorder

@@ -24,7 +24,7 @@ class _Bridge(QObject):
 
 
 class RecordingPage(QWidget):
-    stopped = Signal(int, object, object)  # note id, audio, LiveTranscriber
+    stopped = Signal(int, object, object, object)  # note id, audio, LiveTranscriber, AudioSource
     started = Signal(int)
 
     def __init__(self, store, settings, engines):
@@ -216,14 +216,15 @@ class RecordingPage(QWidget):
             return
         self._tick.stop()
         self._feed_timer.stop()
-        audio = self.mic.stop()
+        source = self.mic
+        audio = source.stop()
         self.mic = None
         note_id, live = self.note_id, self.live
         self.store.update(note_id, title=self.title.text().strip() or "Meeting", marks=self.marks, status="transcribing",
                           duration=round(len(audio) / 16000, 1))
         self.live = None
         self._idle()
-        self.stopped.emit(note_id, audio, live)
+        self.stopped.emit(note_id, audio, live, source)
 
     def is_recording(self) -> bool:
         return self.mic is not None
@@ -242,11 +243,11 @@ class RecordingPage(QWidget):
         if self._busy or self.mic is None or self.live is None:
             return
         self._busy = True
-        audio, live = self.mic.audio(), self.live
+        source, live = self.mic, self.live
 
         def work():
             try:
-                live.feed(audio)
+                live.feed_source(source)
                 self._bridge.lines.emit(live.lines())
             finally:
                 self._busy = False

@@ -1183,13 +1183,13 @@ class MainWindow(QMainWindow):
 
     # ── After Stop ─────────────────────────────────────────────────────────
 
-    def _stopped(self, note_id: int, audio, live) -> None:
+    def _stopped(self, note_id: int, audio, live, source=None) -> None:
         self.open_note(note_id)
         self._set_status("Writing the transcript", "#3B82F6")
 
         def work():
             try:
-                lines = live.finish(audio)
+                lines = live.finish_source(source) if source is not None else live.finish(audio)
                 pipeline.finish_recording(self.store, note_id, audio, lines, self.settings, self.writer,
                                           progress=self.bridge.status.emit)
             except Exception as e:

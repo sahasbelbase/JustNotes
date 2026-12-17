@@ -21,10 +21,11 @@ import os
 import sys
 import threading
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
+from .audio.source import AudioChunk, AudioSource
 from .stt.long_form import EarlyPieces
 from .stt.mixed import MIXED_PIECE_SEC, MixedTranscriber
 
@@ -141,8 +142,62 @@ class WhisperEnglish:
         return "".join(w.word for w in words).strip()
 
 
+class _SpeakerStream:
+    """Buffers chunks for one pre-labeled speaker (e.g., a Teams bot track) or unlabeled stream."""
+
+    def __init__(self, process_fn, base_start: float = 0.0):
+        self._process_fn = process_fn
+        self.base_start = base_start
+        self.buffers: List[np.ndarray] = []
+        self.total_samples = 0
+        self.pieces = EarlyPieces(process_fn, max_piece_sec=MIXED_PIECE_SEC)
+        self.completed: list = []
+
+    def append(self, chunk: AudioChunk, update: bool = True) -> None:
+        samples = np.asarray(chunk.samples, dtype=np.float32)
+        if len(samples) == 0:
+            return
+        if self.total_samples == 0 and not self.completed:
+            self.base_start = float(chunk.start)
+        else:
+            expected = self.base_start + self.total_samples / SAMPLE_RATE
+            gap = float(chunk.start) - expected
+            if gap > 2.0:
+                self._flush_current()
+                self.base_start = float(chunk.start)
+            elif gap > 0.02:
+                pad = np.zeros(int(round(gap * SAMPLE_RATE)), dtype=np.float32)
+                self.buffers.append(pad)
+                self.total_samples += len(pad)
+        self.buffers.append(samples)
+        self.total_samples += len(samples)
+        if update:
+            self.pieces.update(self._audio())
+
+    def _audio(self) -> np.ndarray:
+        return np.concatenate(self.buffers) if self.buffers else np.zeros(0, dtype=np.float32)
+
+    def _flush_current(self) -> None:
+        if self.total_samples > 0:
+            offset = int(round(self.base_start * SAMPLE_RATE))
+            for s, e, res in self.pieces.finish(self._audio()):
+                self.completed.append((offset + s, offset + e, res))
+        self.buffers.clear()
+        self.total_samples = 0
+        self.pieces = EarlyPieces(self._process_fn, max_piece_sec=MIXED_PIECE_SEC)
+
+    def results(self) -> list:
+        offset = int(round(self.base_start * SAMPLE_RATE))
+        cur = [(offset + s, offset + e, res) for s, e, res in self.pieces.results()]
+        return self.completed + cur
+
+    def finish(self) -> list:
+        self._flush_current()
+        return list(self.completed)
+
+
 class LiveTranscriber:
-    """Feed it the whole recording so far (16 kHz float32) as often as you like; read lines()."""
+    """Feed it 16 kHz float32 audio or AudioChunks as often as you like; read lines()."""
 
     def __init__(self, kriti=None, english=None, speakers: Optional[Speakers] = None, language: str = "mixed"):
         if language not in ("mixed", "ne", "en"):
@@ -154,13 +209,20 @@ class LiveTranscriber:
         self.kriti, self.english, self.speakers, self.language = kriti, english, speakers, language
         self.mixed = MixedTranscriber(english, kriti) if english is not None and kriti is not None else None
         self.pieces = EarlyPieces(self._piece, max_piece_sec=MIXED_PIECE_SEC)
+        self._unlabeled_chunks: List[np.ndarray] = []
+        self._unlabeled_samples = 0
+        self._labeled_streams: Dict[str, _SpeakerStream] = {}
+        self._source_seen = 0
         self._lock = threading.Lock()
 
-    def _piece(self, piece: np.ndarray) -> tuple:
+    def _piece(self, piece: np.ndarray, speaker_override: Optional[str] = None) -> tuple:
         """(english, confidence, devanagari, speaker) for one stretch."""
         if not len(piece) or float(np.max(np.abs(piece))) < 0.002:
             return "", 0.0, "", ""
-        speaker = self.speakers.assign(piece) if self.speakers is not None else "S1"
+        if speaker_override:
+            speaker = speaker_override
+        else:
+            speaker = self.speakers.assign(piece) if self.speakers is not None else "S1"
         if self.language == "en":
             return (self.english.transcribe(piece, language="en", confidences=[]) or "").strip(), 1.0, "", speaker
         if self.language == "ne" or self.mixed is None:
@@ -168,21 +230,101 @@ class LiveTranscriber:
         english, confidence, devanagari = self.mixed.piece(piece)
         return english, confidence, devanagari, speaker
 
+    def _ingest_chunks(self, chunks: Sequence[AudioChunk], update: bool = True) -> None:
+        unlabeled_added = False
+        for chunk in chunks:
+            if chunk.speaker:
+                spk = chunk.speaker
+                stream = self._labeled_streams.get(spk)
+                if stream is None:
+                    stream = _SpeakerStream(lambda p, s=spk: self._piece(p, speaker_override=s), base_start=float(chunk.start))
+                    self._labeled_streams[spk] = stream
+                stream.append(chunk, update=update)
+            else:
+                samples = np.asarray(chunk.samples, dtype=np.float32)
+                if len(samples) > 0:
+                    self._unlabeled_chunks.append(samples)
+                    self._unlabeled_samples += len(samples)
+                    unlabeled_added = True
+        if update and unlabeled_added:
+            self.pieces.update(np.concatenate(self._unlabeled_chunks))
+
     def feed(self, audio: np.ndarray) -> None:
         with self._lock:
             self.pieces.update(audio)
 
+    def feed_chunk(self, chunk: AudioChunk) -> None:
+        self.feed_chunks([chunk])
+
+    def feed_chunks(self, chunks: Sequence[AudioChunk]) -> None:
+        with self._lock:
+            self._ingest_chunks(chunks, update=True)
+
+    def feed_source(self, source: AudioSource) -> None:
+        if getattr(source, "is_mixed_stream", False):
+            self.feed(source.audio())
+            return
+        all_chunks = source.chunks()
+        with self._lock:
+            new_chunks = all_chunks[self._source_seen :]
+            self._source_seen = len(all_chunks)
+            if new_chunks:
+                self._ingest_chunks(new_chunks, update=True)
+
+    def _finalize_lines(self, raw_unlabeled: list, labeled_results: list) -> List[Line]:
+        names = self.speakers.final_names() if self.speakers is not None else {}
+        unlabeled_lines = self._lines(raw_unlabeled)
+        for line in unlabeled_lines:
+            line.speaker = names.get(line.speaker, line.speaker)
+        labeled_lines = self._lines(labeled_results)
+        combined = unlabeled_lines + labeled_lines
+        combined.sort(key=lambda l: (l.start, l.end))
+        return combined
+
     def finish(self, audio: np.ndarray) -> List[Line]:
         """All lines, with small speaker groups folded into the closest voice."""
         with self._lock:
-            lines = self._lines(self.pieces.finish(audio))
-        names = self.speakers.final_names() if self.speakers is not None else {}
-        for line in lines:
-            line.speaker = names.get(line.speaker, line.speaker)
-        return lines
+            raw_unlabeled = self.pieces.finish(audio)
+            labeled_results = [r for s in self._labeled_streams.values() for r in s.finish()]
+        return self._finalize_lines(raw_unlabeled, labeled_results)
+
+    def finish_chunks(self, chunks: Sequence[AudioChunk] = ()) -> List[Line]:
+        """Finalize transcription for incrementally pushed AudioChunks."""
+        with self._lock:
+            if chunks:
+                self._ingest_chunks(chunks, update=False)
+            unlabeled_audio = np.concatenate(self._unlabeled_chunks) if self._unlabeled_chunks else np.zeros(0, dtype=np.float32)
+            raw_unlabeled = self.pieces.finish(unlabeled_audio) if len(unlabeled_audio) > 0 else self.pieces.results()
+            labeled_results = [r for s in self._labeled_streams.values() for r in s.finish()]
+        return self._finalize_lines(raw_unlabeled, labeled_results)
+
+    def finish_source(self, source: AudioSource) -> List[Line]:
+        """Finalize transcription from an AudioSource (reads any remaining chunks)."""
+        if getattr(source, "is_mixed_stream", False):
+            return self.finish(source.audio())
+        all_chunks = source.chunks()
+        with self._lock:
+            new_chunks = all_chunks[self._source_seen :]
+            self._source_seen = len(all_chunks)
+            if new_chunks:
+                self._ingest_chunks(new_chunks, update=False)
+            if not self._labeled_streams:
+                audio = source.audio()
+                raw_unlabeled = self.pieces.finish(audio)
+                labeled_results = []
+            else:
+                unlabeled_audio = np.concatenate(self._unlabeled_chunks) if self._unlabeled_chunks else np.zeros(0, dtype=np.float32)
+                raw_unlabeled = self.pieces.finish(unlabeled_audio) if len(unlabeled_audio) > 0 else self.pieces.results()
+                labeled_results = [r for s in self._labeled_streams.values() for r in s.finish()]
+        return self._finalize_lines(raw_unlabeled, labeled_results)
 
     def lines(self) -> List[Line]:
-        return self._lines(self.pieces.results())
+        with self._lock:
+            unlabeled = self._lines(self.pieces.results())
+            labeled = self._lines([r for s in self._labeled_streams.values() for r in s.results()])
+        combined = unlabeled + labeled
+        combined.sort(key=lambda l: (l.start, l.end))
+        return combined
 
     def _lines(self, results: list) -> List[Line]:
         out = []
