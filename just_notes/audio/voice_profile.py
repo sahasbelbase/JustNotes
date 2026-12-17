@@ -477,3 +477,33 @@ def match_voiceprint(
     if len(scores) > 1 and (best_sim - scores[1][1]) < min_margin and scores[1][1] >= threshold * 0.9:
         return None, round(max(0.0, best_sim), 3)
     return best_name, round(best_sim, 3)
+
+
+def extract_speaker_embedding_from_note(
+    audio_path: Path,
+    transcript: List[dict],
+    speaker_key: str,
+    recognizer: Optional[SpeakerRecognizer] = None,
+) -> Optional[np.ndarray]:
+    """Extract an averaged 512-d CAM++ embedding from all segments of `speaker_key` in a saved WAV."""
+    audio = read_take_wav(Path(audio_path))
+    if audio is None or len(audio) == 0:
+        return None
+    if recognizer is None:
+        recognizer = SpeakerRecognizer()
+    embs = []
+    for turn in transcript or []:
+        if turn.get("speaker") != speaker_key:
+            continue
+        s = max(0, int(float(turn.get("start", 0.0)) * SAMPLE_RATE))
+        e = min(len(audio), int(float(turn.get("end", 0.0)) * SAMPLE_RATE))
+        if e - s < int(SAMPLE_RATE * 0.8):
+            continue
+        emb = recognizer.extract_embedding(audio[s:e])
+        if emb is not None:
+            embs.append(emb)
+    if not embs:
+        return None
+    mean_emb = np.mean(embs, axis=0)
+    norm = float(np.linalg.norm(mean_emb))
+    return (mean_emb / norm).astype(np.float32) if norm > 1e-6 else embs[0]

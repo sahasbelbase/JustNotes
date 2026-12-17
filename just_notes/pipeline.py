@@ -23,6 +23,7 @@ import numpy as np
 
 from .ai.local_model import MODEL_FILE as TRANSLATOR_FILE
 from .ai.local_model import LocalModel
+from .audio.voice_profile import load_team_voiceprints
 from .live import SAMPLE_RATE, Line
 from .stt.mixed import MIXED_TRANSLATE_MAX_WORDS
 from .text.scoring import has_devanagari
@@ -79,6 +80,18 @@ class NotesWriter:
         self._lock = threading.Lock()
         self._last_used = 0.0
 
+    def _speaker_hints(self, transcript: List[dict]) -> List[str]:
+        hints: List[str] = []
+        try:
+            hints.extend(load_team_voiceprints().keys())
+        except Exception:
+            pass
+        for t in transcript or []:
+            spk = str(t.get("speaker") or "").strip()
+            if spk and not spk.startswith(("S", "U")) and spk not in ("Unknown speaker", "Overlapping speech"):
+                hints.append(spk)
+        return hints
+
     def _write_with_model(
         self,
         model,
@@ -87,6 +100,7 @@ class NotesWriter:
         mode: str,
         model_label: str,
         glossary: str = "",
+        speaker_hints=None,
     ) -> tuple:
         unified = bool(getattr(model, "prefers_unified_notes", False))
         sys_prompt = CLOUD_SYSTEM if unified else None
@@ -97,6 +111,7 @@ class NotesWriter:
                 approach=mode,
                 system_prompt=sys_prompt,
                 glossary=glossary,
+                speaker_hints=speaker_hints,
             ).data
         except ValueError as e:  # longer than one call can read: read it in parts
             if "doesn't fit" not in str(e):
@@ -107,10 +122,11 @@ class NotesWriter:
                 "chunked",
                 system_prompt=sys_prompt,
                 glossary=glossary,
+                speaker_hints=speaker_hints,
             ).data
         if not unified:
             try:
-                extra_data = extras(model, transcript_for_model, glossary=glossary)[0]
+                extra_data = extras(model, transcript_for_model, glossary=glossary, speaker_hints=speaker_hints)[0]
                 for k, v in extra_data.items():
                     if k not in data or not data[k]:
                         data[k] = v
@@ -128,6 +144,7 @@ class NotesWriter:
     ) -> tuple:
         """(notes, model file name). Uses Cloud LLM when enabled & configured; falls back to local Qwen + model."""
         glossary = settings.names_and_words if settings is not None else ""
+        hints = self._speaker_hints(transcript)
         with self._lock:
             self._last_used = time.time()
             if settings is not None and settings.cloud_ai:
@@ -141,7 +158,13 @@ class NotesWriter:
                     try:
                         # Cloud LLM receives the full mixed transcript at once (no 40-word Qwen chunking).
                         result = self._write_with_model(
-                            cloud, transcript, transcript, "single", settings.cloud_model, glossary=glossary
+                            cloud,
+                            transcript,
+                            transcript,
+                            "single",
+                            settings.cloud_model,
+                            glossary=glossary,
+                            speaker_hints=hints,
                         )
                         self._last_used = time.time()
                         return result
@@ -165,7 +188,9 @@ class NotesWriter:
                     self._model = NotesModel(path)
             english = self.english(transcript)
             mode = "chunked" if str(path) == APPLE_MODEL_NAME else "single"
-            result = self._write_with_model(self._model, english, transcript, mode, path.name, glossary=glossary)
+            result = self._write_with_model(
+                self._model, english, transcript, mode, path.name, glossary=glossary, speaker_hints=hints
+            )
             self._last_used = time.time()
             return result
 

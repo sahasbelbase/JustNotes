@@ -452,10 +452,23 @@ def with_glossary(prompt: str, glossary=None) -> str:
     )
 
 
-def extras(model: NotesModel, turns: List[dict], chunk_minutes: float = 20.0, glossary=None) -> tuple:
+def with_speaker_hints(prompt: str, speaker_hints=None) -> str:
+    """Append participant name hints so direct-address cues ('Prabhav, can you check this?') help confirm owners."""
+    terms = glossary_terms(speaker_hints)
+    if not terms:
+        return prompt
+    return (
+        f"{prompt}\n\n"
+        "Participant name hints (you may use direct address cues in the transcript such as "
+        "\"Prabhav, can you check this?\" together with these names to help confirm who is who or who accepted a task, "
+        "but never guess or invent an owner if it is not clearly confirmed):\n- " + "\n- ".join(terms)
+    )
+
+
+def extras(model: NotesModel, turns: List[dict], chunk_minutes: float = 20.0, glossary=None, speaker_hints=None) -> tuple:
     """(main point, topics, open questions, next steps; CallStats). A meeting too long for one call is read
     in parts and the parts' answers are joined (the main point comes from the first part's and the merge)."""
-    prompt = with_glossary(EXTRAS, glossary)
+    prompt = with_speaker_hints(with_glossary(EXTRAS, glossary), speaker_hints)
     try:
         data, stats, _ = model.notes(prompt, format_transcript(turns), max_tokens=900)
         return normalize_extras(data, turns), stats
@@ -480,8 +493,9 @@ def summarize(
     chunk_minutes: float = 10.0,
     system_prompt: Optional[str] = None,
     glossary=None,
+    speaker_hints=None,
 ) -> Notes:
-    prompt = with_glossary(system_prompt or SYSTEM, glossary)
+    prompt = with_speaker_hints(with_glossary(system_prompt or SYSTEM, glossary), speaker_hints)
     if approach == "single":
         data, stats, raw = model.notes(prompt, format_transcript(turns))
         out = normalize(data, turns)
@@ -500,7 +514,7 @@ def summarize(
         raws.append(raw)
         parts.append({"from": clock(part[0]["start"]), "to": clock(part[-1].get("end", part[-1]["start"])),
                       "notes": normalize(data, part)})
-    data, stats, raw = model.notes(with_glossary(MERGE, glossary), json.dumps(parts, ensure_ascii=False))
+    data, stats, raw = model.notes(with_speaker_hints(with_glossary(MERGE, glossary), speaker_hints), json.dumps(parts, ensure_ascii=False))
     total.add(stats)
     raws.append(raw)
     return Notes(normalize(data, turns), total, raws)

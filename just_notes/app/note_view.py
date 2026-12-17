@@ -11,7 +11,9 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
 
+from ..audio.diarize import OVERLAPPING_LABEL
 from ..audio.tts import SpeechSynthesizer, note_to_speech_briefing
+from ..audio.voice_profile import extract_speaker_embedding_from_note, save_team_voiceprint
 from ..live import turns
 from ..notes.summarize import to_markdown
 from . import icons
@@ -41,6 +43,7 @@ class NotePage(QWidget):
         self.player = None
         self.tts = SpeechSynthesizer()
         self.read_btn = None
+        self._pending_save_voice = None  # (speaker_key, new_name)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -159,6 +162,7 @@ class NotePage(QWidget):
         if self.player is not None and note_id != self.note_id:
             self.player.stop()
         self._stop_read_aloud()
+        self._pending_save_voice = None
         self.note_id = note_id
         self.refresh()
 
@@ -328,11 +332,11 @@ class NotePage(QWidget):
         inner.setContentsMargins(0, 10, 0, 0)
         inner.setSpacing(2)
         inner.addWidget(label("Transcript", size=14, bold=True))
-        order = sorted(names)
+        order = [s for s in sorted(names) if s != OVERLAPPING_LABEL]
         self._speaker_inputs = {}
         if order:
             rename_box = Card("surfaceRaised", spacing=6)
-            rename_box.box.addWidget(eyebrow("Speakers (rename to update notes & action items)"))
+            rename_box.box.addWidget(eyebrow("Speakers (correct once to update all segments & notes)"))
             for i, s in enumerate(order):
                 s_row = QHBoxLayout()
                 s_row.setSpacing(8)
@@ -351,15 +355,28 @@ class NotePage(QWidget):
                 s_row.addWidget(edit, 1)
                 rename_box.box.addLayout(s_row)
             inner.addWidget(rename_box)
+        if self._pending_save_voice and has_audio:
+            spk_key, spk_new_name = self._pending_save_voice
+            save_card = Card("surfaceRaised", spacing=6)
+            save_row = QHBoxLayout()
+            save_row.addWidget(label(f"Save {spk_new_name}'s voiceprint for future meetings?", bold=True, wrap=True), 1)
+            save_row.addWidget(button("Save voice", "primaryBtn", on_click=lambda _=False, k=spk_key, n=spk_new_name: self._save_voice_for_next_time(k, n)))
+            save_row.addWidget(button("Dismiss", on_click=self._dismiss_save_voice))
+            save_card.box.addLayout(save_row)
+            inner.addWidget(save_card)
         for turn in turns(note["transcript"] or []):
-            color = SPEAKER_COLORS[order.index(turn["speaker"]) % len(SPEAKER_COLORS)] if turn["speaker"] in order else "#5F6368"
+            is_overlap = turn["speaker"] == OVERLAPPING_LABEL
+            color = "#F59E0B" if is_overlap else (SPEAKER_COLORS[order.index(turn["speaker"]) % len(SPEAKER_COLORS)] if turn["speaker"] in order else "#5F6368")
             head = QHBoxLayout()
             head.setSpacing(6)
-            who = QPushButton(speaker_name(turn["speaker"], names))
-            who.setObjectName("linkBtn")
-            who.setCursor(Qt.CursorShape.PointingHandCursor)
-            who.setStyleSheet(f"color: {color}; font-weight: 700; padding: 0;")
-            who.clicked.connect(lambda _=False, s=turn["speaker"]: self._name(s))
+            if is_overlap:
+                who = label(OVERLAPPING_LABEL, bold=True, color=color)
+            else:
+                who = QPushButton(speaker_name(turn["speaker"], names))
+                who.setObjectName("linkBtn")
+                who.setCursor(Qt.CursorShape.PointingHandCursor)
+                who.setStyleSheet(f"color: {color}; font-weight: 700; padding: 0;")
+                who.clicked.connect(lambda _=False, s=turn["speaker"]: self._name(s))
             head.addWidget(who)
             at = clock(turn["start"])
             if has_audio:
@@ -378,13 +395,33 @@ class NotePage(QWidget):
         note = self.store.get(self.note_id)
         if not note:
             return
+        cleaned = new_name.strip()
         names = dict(note["speakers"] or {})
-        names[speaker] = new_name.strip()
+        names[speaker] = cleaned
         self.store.rename_speakers(self.note_id, names)
+        if cleaned and cleaned not in ("Unknown speaker", OVERLAPPING_LABEL) and note.get("audio") and Path(note["audio"]).exists():
+            self._pending_save_voice = (speaker, cleaned)
+        else:
+            self._pending_save_voice = None
         self.refresh()
         self.changed.emit()
 
+    def _save_voice_for_next_time(self, speaker_key: str, name: str) -> None:
+        note = self.store.get(self.note_id)
+        self._pending_save_voice = None
+        if note and note.get("audio"):
+            emb = extract_speaker_embedding_from_note(Path(note["audio"]), note.get("transcript") or [], speaker_key)
+            if emb is not None:
+                save_team_voiceprint(name, emb, source="corrected")
+        self.refresh()
+
+    def _dismiss_save_voice(self) -> None:
+        self._pending_save_voice = None
+        self.refresh()
+
     def _name(self, speaker: str) -> None:
+        if speaker == OVERLAPPING_LABEL:
+            return
         note = self.store.get(self.note_id)
         if not note:
             return
