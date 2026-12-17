@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 import numpy as np
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -416,6 +417,148 @@ class TeamEnrollDialog(QDialog):
             return
         self.enrolled.emit(tv)
         self.accept()
+
+    def closeEvent(self, event) -> None:
+        self.timer.stop()
+        if self.is_recording and self.mic:
+            self.mic.stop()
+        super().closeEvent(event)
+
+
+def extract_quick_enroll_embedding(audio: np.ndarray, recognizer: SpeakerRecognizer) -> Optional[np.ndarray]:
+    """Extract a normalized CAM++ embedding from a 2-5 second quick-enroll turn."""
+    if audio is None or len(audio) < int(SAMPLE_RATE * 1.0):
+        return None
+    cleaned = clean_take_audio(np.asarray(audio, dtype=np.float32), sr=SAMPLE_RATE)
+    if len(cleaned) < int(SAMPLE_RATE * 0.8):
+        return None
+    return recognizer.extract_embedding(cleaned)
+
+
+class QuickEnrollDialog(QDialog):
+    """Meeting-start quick enrollment: each attendee says their name in turn for this meeting."""
+
+    def __init__(self, recognizer: Optional[SpeakerRecognizer] = None, parent=None, existing: Optional[Dict[str, np.ndarray]] = None):
+        super().__init__(parent)
+        self.recognizer = recognizer or SpeakerRecognizer()
+        self.session_profiles: Dict[str, np.ndarray] = dict(existing or {})
+        self.mic: Optional[MicRecorder] = None
+        self.is_recording = False
+        self._start_time = 0.0
+
+        self.setWindowTitle("Quick enroll speakers for this meeting")
+        self.setMinimumWidth(520)
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(12)
+
+        layout.addWidget(label("Quick Enroll Speakers", size=18, bold=True))
+        layout.addWidget(
+            label(
+                "Have each person say their name and one short sentence (3–5 seconds) in turn. "
+                "Just Notes links their voice to their name for this meeting.",
+                "helpText",
+                wrap=True,
+            )
+        )
+
+        card = Card()
+        row = QHBoxLayout()
+        row.addWidget(label("Speaker name:", bold=True))
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("e.g. Prabhav")
+        row.addWidget(self.name_input, 1)
+        self.record_btn = button("Record turn", "primaryBtn", icon="mic", icon_color="#FFFFFF", on_click=self._toggle)
+        row.addWidget(self.record_btn)
+        card.box.addLayout(row)
+
+        self.meter = QProgressBar()
+        self.meter.setRange(0, 100)
+        self.meter.setTextVisible(False)
+        self.meter.setFixedHeight(6)
+        card.box.addWidget(self.meter)
+
+        self.save_persistent = QCheckBox("Also save voiceprints for future meetings")
+        self.save_persistent.setChecked(False)
+        card.box.addWidget(self.save_persistent)
+
+        self.status_lbl = label("Enter a name and press Record turn.", "helpText", wrap=True)
+        card.box.addWidget(self.status_lbl)
+        layout.addWidget(card)
+
+        self.list_card = Card()
+        self.list_box = self.list_card.box
+        layout.addWidget(self.list_card)
+        self._refresh_list()
+
+        bottom = QHBoxLayout()
+        bottom.addStretch()
+        bottom.addWidget(button("Done", "primaryBtn", icon="check", icon_color="#FFFFFF", on_click=self.accept))
+        layout.addLayout(bottom)
+
+        self.timer = QTimer(self, interval=60)
+        self.timer.timeout.connect(self._poll)
+
+    def _refresh_list(self) -> None:
+        from .widgets import clear
+
+        clear(self.list_box)
+        self.list_box.addWidget(eyebrow("Enrolled for this meeting"))
+        if not self.session_profiles:
+            self.list_box.addWidget(label("No speakers enrolled yet.", "helpText"))
+            return
+        for name in self.session_profiles:
+            r = QHBoxLayout()
+            r.addWidget(dot("#10B981", 8))
+            r.addWidget(label(name, bold=True))
+            r.addStretch()
+            self.list_box.addLayout(r)
+
+    def _toggle(self) -> None:
+        if not self.is_recording:
+            name = self.name_input.text().strip()
+            if not name:
+                self.status_lbl.setText("Please enter the speaker's name first.")
+                return
+            try:
+                self.mic = MicRecorder()
+                self.mic.start()
+            except Exception as e:
+                self.status_lbl.setText(f"Microphone error: {e}")
+                return
+            self.is_recording = True
+            self._start_time = time.time()
+            self.record_btn.setText("Stop & link voice")
+            self.status_lbl.setText(f"Listening for {name}… say your name and a short sentence.")
+            self.timer.start()
+        else:
+            self.is_recording = False
+            self.timer.stop()
+            audio = self.mic.stop() if self.mic else None
+            self.mic = None
+            self.record_btn.setText("Record turn")
+            self.meter.setValue(0)
+            name = self.name_input.text().strip()
+            emb = extract_quick_enroll_embedding(audio, self.recognizer)
+            if emb is None:
+                self.status_lbl.setText("Too short or no voice features detected. Try speaking for 3–5 seconds.")
+                return
+            self.session_profiles[name] = emb
+            if self.save_persistent.isChecked():
+                save_team_voiceprint(name, emb, recognizer=self.recognizer, source="quick_enroll")
+            self.status_lbl.setText(f"Linked {name}'s voice for this meeting. Ready for the next person.")
+            self.name_input.clear()
+            self._refresh_list()
+
+    def _poll(self) -> None:
+        if not self.is_recording or not self.mic:
+            return
+        db = self.mic.level_db
+        self.meter.setValue(int(max(0.0, min(100.0, (db + 60.0) * 2.0))))
+        dur = time.time() - self._start_time
+        self.status_lbl.setText(f"Recording {self.name_input.text().strip()}… {dur:.1f}s")
 
     def closeEvent(self, event) -> None:
         self.timer.stop()

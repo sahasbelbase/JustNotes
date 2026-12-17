@@ -9,6 +9,7 @@ from typing import Optional
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QProgressBar, QScrollArea, QVBoxLayout, QWidget)
 
+from ..audio.quality import assess_audio_quality
 from ..live import LiveTranscriber, Speakers
 from ..recorder import MicRecorder
 from . import icons
@@ -34,6 +35,7 @@ class RecordingPage(QWidget):
         self.live: Optional[LiveTranscriber] = None
         self.note_id: Optional[int] = None
         self.marks: list = []
+        self.session_profiles: dict = {}
         self._busy = False
         self._shown = 0
         self._bridge = _Bridge()
@@ -83,8 +85,23 @@ class RecordingPage(QWidget):
         self.language.changed.connect(self._set_language)
         col.addWidget(self.language)
         choices.addLayout(col)
+        col = QVBoxLayout()
+        col.addWidget(eyebrow("In-room speakers"))
+        self.quick_enroll_btn = button("Quick enroll speakers", icon="people", on_click=self._open_quick_enroll)
+        col.addWidget(self.quick_enroll_btn)
+        choices.addLayout(col)
         choices.addStretch()
         page.addLayout(choices)
+
+        self.quality_banner = Card("surfaceRaised")
+        q_row = QHBoxLayout()
+        q_row.setContentsMargins(0, 0, 0, 0)
+        q_row.addWidget(dot("#F59E0B", 9))
+        self.quality_label = label("", bold=True, color="#B45309", wrap=True)
+        q_row.addWidget(self.quality_label, 1)
+        self.quality_banner.box.addLayout(q_row)
+        self.quality_banner.setVisible(False)
+        page.addWidget(self.quality_banner)
 
         middle = QHBoxLayout()
         middle.setSpacing(20)
@@ -154,10 +171,28 @@ class RecordingPage(QWidget):
             self.pill.setText("Ready")
             self.pill.setStyleSheet("background: rgba(0,0,0,0.05); border-radius: 11px; padding: 3px 10px; font-weight: 700; font-size: 12px;")
             self.time.setText("0:00")
+            self.quality_banner.setVisible(False)
             clear(self.lines)
             self.lines.addWidget(label("Press Start recording. The transcript appears here as people talk.", "helpText", wrap=True))
             self.lines.addStretch()
             self._speakers([])
+
+    def _open_quick_enroll(self) -> None:
+        from .voice_enroll_dialog import QuickEnrollDialog
+
+        _, _, recognizer = self.engines.get()
+        was_paused = bool(self.mic and not self.mic.paused)
+        if self.mic is not None and was_paused:
+            self.mic.paused = True
+        dlg = QuickEnrollDialog(recognizer=recognizer, parent=self, existing=self.session_profiles)
+        if dlg.exec():
+            self.session_profiles = dict(dlg.session_profiles)
+            if self.live is not None and self.live.speakers is not None:
+                for name, emb in self.session_profiles.items():
+                    self.live.speakers.add_enrolled(name, emb)
+            self._speakers(sorted(self.session_profiles))
+        if self.mic is not None and was_paused:
+            self.mic.paused = False
 
     def _set_source(self, key: str) -> None:
         self.settings.listen_to = key
@@ -180,6 +215,7 @@ class RecordingPage(QWidget):
 
         profile = VoiceProfile.load()
         team_profiles = load_team_voiceprints()
+        team_profiles.update(self.session_profiles)
         speakers = None
         if recognizer:
             speakers = Speakers(
@@ -240,6 +276,22 @@ class RecordingPage(QWidget):
         db = self.mic.level_db
         self.level.setValue(int(max(0, min(60, db + 60))))
         self.level_text.setText("Paused" if self.mic.paused else ("Sound is good" if db > -45 else "Quiet: move closer"))
+        self._check_quality()
+
+    def _check_quality(self) -> None:
+        if self.mic is None or self.mic.paused:
+            self.quality_banner.setVisible(False)
+            return
+        if self.mic.seconds() < 2.0:
+            return
+        audio = self.mic.audio()
+        recent = audio[-16000 * 4 :]
+        q = assess_audio_quality(recent)
+        if q.status != "ok":
+            self.quality_label.setText(q.message)
+            self.quality_banner.setVisible(True)
+        else:
+            self.quality_banner.setVisible(False)
 
     def _feed(self) -> None:
         if self._busy or self.mic is None or self.live is None:
