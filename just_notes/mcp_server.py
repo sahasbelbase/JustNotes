@@ -10,17 +10,20 @@ Off by default in Settings; nothing ever leaves this machine.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from .notes.summarize import format_transcript, speaker_display_name, to_markdown
 from .store import Store
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "just-notes", "version": "0.1.0"}
+SERVER_INFO = {"name": "just-notes", "version": "1.0.0"}
+MAX_BODY_BYTES = 1_048_576
+_LOCAL_HOST_RE = re.compile(r"^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$", re.IGNORECASE)
 
 TOOLS: List[dict] = [
     {
@@ -169,8 +172,9 @@ class MCPHandler:
                 tasks = store.open_tasks()
                 out = []
                 for t in tasks:
-                    note = store.get(t["note_id"]) or {}
-                    names = note.get("speakers") or {}
+                    names = t.get("speakers")
+                    if names is None:
+                        names = (store.get(t["note_id"]) or {}).get("speakers") or {}
                     out.append({
                         "note_id": t["note_id"],
                         "note_title": t["note_title"],
@@ -245,21 +249,55 @@ class LocalMCPServer:
                     self.send_response(code)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     if raw:
                         self.wfile.write(raw)
 
+                def _validate_local_request(self) -> bool:
+                    origin = (self.headers.get("Origin") or "").strip()
+                    if origin:
+                        self._send_json(403, {"error": "Cross-origin requests are forbidden"})
+                        return False
+                    host = (self.headers.get("Host") or "").strip()
+                    if not host or not _LOCAL_HOST_RE.fullmatch(host):
+                        self._send_json(403, {"error": "Invalid Host header"})
+                        return False
+                    return True
+
                 def do_GET(self):
+                    if not self._validate_local_request():
+                        return
                     if self.path in ("/health", "/mcp"):
                         self._send_json(200, {"status": "ok", "local_only": True, "server": SERVER_INFO})
                     else:
                         self._send_json(404, {"error": "not found"})
 
                 def do_POST(self):
+                    if not self._validate_local_request():
+                        return
                     if self.path not in ("/mcp", "/"):
                         self._send_json(404, {"error": "not found"})
                         return
-                    length = int(self.headers.get("Content-Length") or 0)
+                    raw_len = self.headers.get("Content-Length")
+                    if raw_len is None:
+                        if (self.headers.get("Transfer-Encoding") or "").strip():
+                            self._send_json(411, MCPHandler._error(None, -32600, "Length Required"))
+                            return
+                        length = 0
+                    else:
+                        try:
+                            length = int(raw_len.strip())
+                        except ValueError:
+                            self._send_json(400, MCPHandler._error(None, -32600, "Invalid Content-Length"))
+                            return
+                        if length < 0:
+                            self._send_json(400, MCPHandler._error(None, -32600, "Invalid Content-Length"))
+                            return
+                        if length > MAX_BODY_BYTES:
+                            self._send_json(413, MCPHandler._error(None, -32600, "Payload too large"))
+                            return
                     raw = self.rfile.read(length) if length > 0 else b""
                     try:
                         req = json.loads(raw.decode("utf-8"))

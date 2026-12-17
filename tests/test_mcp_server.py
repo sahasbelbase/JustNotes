@@ -94,3 +94,64 @@ def test_local_mcp_http_server_loopback_lifecycle(tmp_path):
     finally:
         srv.stop()
     assert not srv.running
+
+
+def test_local_mcp_http_server_blocks_cross_origin_bad_host_and_bad_content_length(tmp_path):
+    import http.client
+
+    db = tmp_path / "notes.sqlite"
+    Store(db).close()
+
+    srv = LocalMCPServer(store_path=db, port=0)
+    srv.start()
+    try:
+        # Non-empty Origin header must be rejected (403)
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+        conn.request("POST", "/mcp", body=b'{"jsonrpc":"2.0","id":1,"method":"ping"}', headers={
+            "Host": f"127.0.0.1:{srv.port}",
+            "Origin": "https://evil.example",
+            "Content-Type": "application/json",
+        })
+        assert conn.getresponse().status == 403
+        conn.close()
+
+        # Non-loopback Host header (DNS rebinding) must be rejected (403)
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+        conn.request("GET", "/health", headers={"Host": "evil.example:8765"})
+        assert conn.getresponse().status == 403
+        conn.close()
+
+        # Invalid Content-Length must return 400
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Host", f"127.0.0.1:{srv.port}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", "not-a-number")
+        conn.endheaders()
+        assert conn.getresponse().status == 400
+        conn.close()
+
+        # Oversized Content-Length (> 1 MiB) must return 413
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Host", f"127.0.0.1:{srv.port}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(2 * 1024 * 1024))
+        conn.endheaders()
+        resp = conn.getresponse()
+        assert resp.status == 413
+        assert resp.getheader("X-Content-Type-Options") == "nosniff"
+        assert resp.getheader("Cache-Control") == "no-store"
+        conn.close()
+
+        # Transfer-Encoding without Content-Length must return 411
+        conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=2)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Host", f"127.0.0.1:{srv.port}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        assert conn.getresponse().status == 411
+        conn.close()
+    finally:
+        srv.stop()

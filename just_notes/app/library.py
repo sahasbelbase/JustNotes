@@ -184,7 +184,7 @@ class LibraryPage(QWidget):
             tick = QCheckBox()
             tick.toggled.connect(lambda done, t=t: (self.store.set_task_done(t["note_id"], t["idx"], done), QTimer.singleShot(300, self.refresh)))
             row.addWidget(tick, 0, Qt.AlignmentFlag.AlignTop)
-            names = (self.store.get(t["note_id"]) or {}).get("speakers") or {}
+            names = t.get("speakers") if t.get("speakers") is not None else ((self.store.get(t["note_id"]) or {}).get("speakers") or {})
             who = with_names(t.get("who") or "", names) or "Not assigned"
             text = QVBoxLayout()
             text.setSpacing(0)

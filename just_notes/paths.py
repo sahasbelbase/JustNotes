@@ -16,9 +16,13 @@ APP_NAME = "JustNotes"
 
 
 def _support_dir(name: str) -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / name
     if sys.platform == "win32":
-        return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / name
-    return Path.home() / "Library" / "Application Support" / name
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / name
+    xdg_data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(xdg_data) / name
 
 
 def app_data_dir() -> Path:

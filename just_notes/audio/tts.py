@@ -117,6 +117,28 @@ class SpeechSynthesizer:
         self._speaking = False
         self._paused = False
         self._on_finish: Optional[Callable[[], None]] = None
+        self._qt_bridge = None
+        self._ensure_qt_bridge()
+
+    def _ensure_qt_bridge(self) -> None:
+        if self._qt_bridge is not None:
+            return
+        try:
+            from PySide6.QtCore import QObject, QThread, Qt, Signal
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+            if app is None or QThread.currentThread() != app.thread():
+                return
+
+            class _FinishBridge(QObject):
+                finished = Signal(object)
+
+            bridge = _FinishBridge(app)
+            bridge.finished.connect(lambda fn: fn(), Qt.ConnectionType.QueuedConnection)
+            self._qt_bridge = bridge
+        except Exception:
+            pass
 
     @property
     def is_available(self) -> bool:
@@ -145,6 +167,8 @@ class SpeechSynthesizer:
         clean = clean_text_for_speech(text)
         if not clean:
             return False
+
+        self._ensure_qt_bridge()
 
         with self._lock:
             # Clear previous finish callback before stopping to avoid old cancel firing
@@ -210,12 +234,12 @@ class SpeechSynthesizer:
 
     def _dispatch_finish(self, cb: Callable[[], None]) -> None:
         try:
-            from PySide6.QtCore import QTimer
             from PySide6.QtWidgets import QApplication
 
             app = QApplication.instance()
-            if app:
-                QTimer.singleShot(0, cb)
+            self._ensure_qt_bridge()
+            if app and self._qt_bridge is not None:
+                self._qt_bridge.finished.emit(cb)
             else:
                 cb()
         except Exception:

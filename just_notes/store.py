@@ -110,24 +110,29 @@ class Store:
 
     def rename_speakers(self, note_id: int, new_speakers: dict) -> None:
         """Update speaker names and propagate them through saved notes without clearing done_tasks."""
-        note = self.get(note_id)
-        if note is None:
-            return
-        old_speakers = note.get("speakers") or {}
         cleaned = {k: str(v or "").strip() for k, v in (new_speakers or {}).items()}
-        replacements = {}
-        for key, new_val in cleaned.items():
-            target = new_val or speaker_display_name(key, {})
-            old_val = (old_speakers.get(key) or "").strip()
-            if old_val and old_val != target:
-                replacements[old_val] = target
-            if key != target:
-                replacements[key] = target
-            m = re.fullmatch(r"S(\d+)", key or "")
-            if m and f"Speaker {m[1]}" != target:
-                replacements[f"Speaker {m[1]}"] = target
-        notes = apply_names_to_notes(note["notes"], replacements) if note.get("notes") else note.get("notes")
         with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT title, speakers, transcript, notes FROM notes WHERE id = ?",
+                (note_id,),
+            ).fetchone()
+            if row is None:
+                return
+            old_speakers = json.loads(row["speakers"]) if row["speakers"] else {}
+            old_notes = json.loads(row["notes"]) if row["notes"] else None
+            transcript = json.loads(row["transcript"]) if row["transcript"] else []
+            replacements = {}
+            for key, new_val in cleaned.items():
+                target = new_val or speaker_display_name(key, {})
+                old_val = (old_speakers.get(key) or "").strip()
+                if old_val and old_val != target:
+                    replacements[old_val] = target
+                if key != target:
+                    replacements[key] = target
+                m = re.fullmatch(r"S(\d+)", key or "")
+                if m and f"Speaker {m[1]}" != target:
+                    replacements[f"Speaker {m[1]}"] = target
+            notes = apply_names_to_notes(old_notes, replacements) if old_notes else old_notes
             self._db.execute(
                 "UPDATE notes SET speakers = ?, notes = ? WHERE id = ?",
                 (
@@ -136,7 +141,19 @@ class Store:
                     note_id,
                 ),
             )
-        self._reindex(note_id)
+            self._db.execute("DELETE FROM search WHERE rowid = ?", (note_id,))
+            self._db.execute(
+                "INSERT INTO search (rowid, title, body) VALUES (?, ?, ?)",
+                (note_id, row["title"], note_text({"transcript": transcript, "notes": notes})),
+            )
+
+    @staticmethod
+    def _row_to_note(row, done: set) -> dict:
+        out = dict(row)
+        for k in JSON_FIELDS:
+            out[k] = json.loads(out[k]) if out[k] else None
+        out["done_tasks"] = sorted(done)
+        return out
 
     def get(self, note_id: int) -> Optional[dict]:
         with self._lock:
@@ -144,18 +161,17 @@ class Store:
             done = {r[0] for r in self._db.execute("SELECT idx FROM done_tasks WHERE note_id = ?", (note_id,))}
         if row is None:
             return None
-        out = dict(row)
-        for k in JSON_FIELDS:
-            out[k] = json.loads(out[k]) if out[k] else None
-        out["done_tasks"] = sorted(done)
-        return out
+        return self._row_to_note(row, done)
 
     def list(self, kind: Optional[str] = None, limit: int = 500) -> List[dict]:
         """Newest first."""
-        sql = "SELECT id FROM notes" + (" WHERE kind = ?" if kind else "") + " ORDER BY created DESC LIMIT ?"
+        sql = "SELECT * FROM notes" + (" WHERE kind = ?" if kind else "") + " ORDER BY created DESC LIMIT ?"
         with self._lock:
-            ids = [r[0] for r in self._db.execute(sql, (kind, limit) if kind else (limit,))]
-        return [self.get(i) for i in ids]
+            rows = self._db.execute(sql, (kind, limit) if kind else (limit,)).fetchall()
+            done_by_note: dict[int, set[int]] = {}
+            for note_id, idx in self._db.execute("SELECT note_id, idx FROM done_tasks"):
+                done_by_note.setdefault(note_id, set()).add(idx)
+        return [self._row_to_note(r, done_by_note.get(r["id"], set())) for r in rows]
 
     def delete(self, note_id: int) -> None:
         with self._lock, self._db:
@@ -173,13 +189,52 @@ class Store:
 
     def open_tasks(self) -> List[dict]:
         """Action items not ticked off yet, from every note, oldest note first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, title, created, speakers, notes FROM notes WHERE notes IS NOT NULL ORDER BY created ASC"
+            ).fetchall()
+            done_by_note: dict[int, set[int]] = {}
+            for note_id, idx in self._db.execute("SELECT note_id, idx FROM done_tasks"):
+                done_by_note.setdefault(note_id, set()).add(idx)
         out = []
-        for note in reversed(self.list()):
-            done = set(note["done_tasks"])
-            for i, a in enumerate((note["notes"] or {}).get("action_items", [])):
+        for r in rows:
+            notes = json.loads(r["notes"]) if r["notes"] else None
+            if not notes:
+                continue
+            action_items = notes.get("action_items") or []
+            if not action_items:
+                continue
+            speakers = json.loads(r["speakers"]) if r["speakers"] else None
+            done = done_by_note.get(r["id"], set())
+            for i, a in enumerate(action_items):
                 if i not in done:
-                    out.append({**a, "note_id": note["id"], "idx": i, "note_title": note["title"], "created": note["created"]})
+                    out.append({
+                        **a,
+                        "note_id": r["id"],
+                        "idx": i,
+                        "note_title": r["title"],
+                        "created": r["created"],
+                        "speakers": speakers,
+                    })
         return out
+
+    def counts(self) -> tuple[int, int]:
+        """Return (total_notes, open_action_items) without deserializing transcripts."""
+        with self._lock:
+            note_count = self._db.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+            rows = self._db.execute("SELECT id, notes FROM notes WHERE notes IS NOT NULL").fetchall()
+            done_by_note: dict[int, set[int]] = {}
+            for note_id, idx in self._db.execute("SELECT note_id, idx FROM done_tasks"):
+                done_by_note.setdefault(note_id, set()).add(idx)
+        open_count = 0
+        for r in rows:
+            notes = json.loads(r["notes"]) if r["notes"] else None
+            items = (notes or {}).get("action_items") or []
+            if not items:
+                continue
+            done = done_by_note.get(r["id"], set())
+            open_count += sum(1 for i in range(len(items)) if i not in done)
+        return int(note_count), open_count
 
     # ── Search ─────────────────────────────────────────────────────────────
 

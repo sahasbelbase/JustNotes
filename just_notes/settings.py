@@ -78,6 +78,9 @@ class Settings:
     mcp_port: int = 8765
     voice_engine: str = "system"  # system | remote_cloned
     voice_cloner_url: str = ""  # Kaggle or remote OmniVoice URL
+    contribute_enabled: bool = False  # off by default: nothing leaves this device automatically
+    contribute_consent_confirmed: bool = False
+    contribute_repo_id: str = ""
 
     @classmethod
     def path(cls) -> Path:

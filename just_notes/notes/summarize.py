@@ -272,6 +272,17 @@ class NotesModel:
         self.raise_exception = fail
         self.grammar = LlamaGrammar.from_json_schema(json.dumps(NOTES_SCHEMA), verbose=False)
 
+    def close(self) -> None:
+        if getattr(self, "llm", None) is not None:
+            close_fn = getattr(self.llm, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+            self.llm = None
+        self.grammar = None
+
     def prompt(self, system: str, user: str) -> List[int]:
         text = self.template.render(messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                                     add_generation_prompt=True, enable_thinking=False, bos_token="", eos_token="",

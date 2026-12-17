@@ -5,11 +5,28 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Optional
 
 from .summarize import CallStats, NotesError, read_answer
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def validate_api_base(api_base: str) -> str:
+    """Validate OpenAI-compatible base URL: require HTTPS for non-loopback hosts."""
+    cleaned = (api_base or "https://api.openai.com/v1").strip().rstrip("/")
+    parsed = urllib.parse.urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if not parsed.netloc or not host:
+        raise ValueError("Cloud API base URL is invalid")
+    if scheme == "https":
+        return cleaned
+    if scheme == "http" and host in _LOOPBACK_HOSTS:
+        return cleaned
+    raise ValueError("Cloud API base URL must use HTTPS (http:// is allowed only for localhost/127.0.0.1)")
 
 
 class OpenAINotesModel:
@@ -26,7 +43,7 @@ class OpenAINotesModel:
     ):
         self.api_key = (api_key or "").strip()
         self.model = (model or "").strip() or "gpt-4o-mini"
-        self.api_base = (api_base or "https://api.openai.com/v1").strip().rstrip("/")
+        self.api_base = validate_api_base(api_base)
         self.timeout = timeout
         self.path = Path(self.model)
 

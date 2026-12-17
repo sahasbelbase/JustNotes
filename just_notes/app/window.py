@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 import threading
 from pathlib import Path
@@ -90,6 +89,7 @@ class _Bridge(QObject):
     engines_ready = Signal()
     note_changed = Signal(int)
     status = Signal(str)
+    run_ui = Signal(object)
 
 
 class TasksPage(QWidget):
@@ -128,7 +128,7 @@ class TasksPage(QWidget):
             head.addStretch()
             head.addWidget(button("Open note", "linkBtn", on_click=lambda _=False, n=note_id: self.open_note.emit(n)))
             card.box.addLayout(head)
-            names = (self.store.get(note_id) or {}).get("speakers") or {}
+            names = items[0].get("speakers") if items[0].get("speakers") is not None else ((self.store.get(note_id) or {}).get("speakers") or {})
             for t in items:
                 row = QHBoxLayout()
                 tick = QCheckBox()
@@ -162,6 +162,8 @@ class VoicePage(QWidget):
         self._last_generated_audio = None
         self._progress_timer = None
         self._is_polling_url = False
+        self._ui_bridge = _Bridge(self)
+        self._ui_bridge.run_ui.connect(lambda fn: fn(), Qt.ConnectionType.QueuedConnection)
 
         from ..audio.tts import SpeechSynthesizer
         self.tts = SpeechSynthesizer()
@@ -178,6 +180,9 @@ class VoicePage(QWidget):
         self.box = QVBoxLayout(self.body)
         self.box.setContentsMargins(36, 28, 36, 36)
         self.box.setSpacing(16)
+
+    def _on_ui(self, fn) -> None:
+        self._ui_bridge.run_ui.emit(fn)
 
     def _stop_playback(self) -> None:
         try:
@@ -531,7 +536,7 @@ class VoicePage(QWidget):
                         self.server_state_lbl.setText("Running")
                         self.server_conn_lbl.setText(f"Connected: {msg}")
                         self.start_server_btn.setText("Restart Server")
-                    QTimer.singleShot(0, _live)
+                    self._on_ui(_live)
                     return
 
             st, desc = check_server_status()
@@ -553,7 +558,7 @@ class VoicePage(QWidget):
                     self.server_state_lbl.setText("Stopped")
                     self.server_conn_lbl.setText("Click 'Launch Kaggle Server' to start.")
                     self.start_server_btn.setText("Launch Kaggle Server")
-            QTimer.singleShot(0, _done)
+            self._on_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -580,7 +585,7 @@ class VoicePage(QWidget):
                     self.server_state_lbl.setText("Launch Failed")
                     self.server_conn_lbl.setText(f"Error: {msg}")
                     self.start_server_btn.setText("Retry Launch")
-            QTimer.singleShot(0, _done)
+            self._on_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -593,7 +598,7 @@ class VoicePage(QWidget):
 
         def _worker():
             def _progress(status_text):
-                QTimer.singleShot(0, lambda: self.server_conn_lbl.setText(status_text))
+                self._on_ui(lambda s=status_text: self.server_conn_lbl.setText(s))
 
             url = poll_channel_for_url(timeout_s=180.0, status_cb=_progress)
             self._is_polling_url = False
@@ -608,7 +613,7 @@ class VoicePage(QWidget):
                     self.tts_status.setText("Kaggle GPU server ready!")
                 else:
                     self.server_conn_lbl.setText("Waiting timed out. Click 'Check status' or 'Restart Server'.")
-            QTimer.singleShot(0, _done)
+            self._on_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -639,7 +644,7 @@ class VoicePage(QWidget):
                     self.server_conn_lbl.setText(f"Failed: {msg}")
                     self.server_status_dot.setStyleSheet("background: #EF4444; border-radius: 4px;")
 
-            QTimer.singleShot(0, _done)
+            self._on_ui(_done)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -693,14 +698,12 @@ class VoicePage(QWidget):
             QMessageBox.information(self, "No Audio", "Please synthesize speech first before exporting.")
             return
 
-        from .voice_profile import write_take_wav
+        from ..audio.voice_profile import write_take_wav
 
         default_path = str(Path.home() / "Desktop" / "my_cloned_voice.wav")
         path, _ = QFileDialog.getSaveFileName(self, "Export Synthesized Audio", default_path, "WAV audio files (*.wav)")
         if path:
-            speed = float(self.speed_selector.current) if hasattr(self, "speed_selector") else 1.0
-            sr = int(24000 * speed)
-            write_take_wav(Path(path), self._last_generated_audio, sr=sr)
+            write_take_wav(Path(path), self._last_generated_audio, sr=24000)
             self.tts_status.setText(f"Exported {Path(path).name}")
             self.tts_metrics_lbl.setText(f"💾 Saved WAV file to: {path}")
 
@@ -765,8 +768,9 @@ class VoicePage(QWidget):
 
                 def _stream_worker():
                     import queue
+                    import numpy as np
                     import sounddevice as sd
-                    sr = int(24000 * speed)
+                    sr = 24000
                     q = queue.Queue(maxsize=2)
                     collected = []
                     total_bytes = 0
@@ -802,18 +806,19 @@ class VoicePage(QWidget):
                         if audio is not None and len(audio) > 0:
                             collected.append(audio)
                             total_bytes += stats.get("bytes_downloaded", 0)
-                            self._last_generated_audio = np.concatenate(collected)
 
                             pct = int(((idx + 1) / len(sentences)) * 100)
                             def _on_play(i=idx, text_chunk=s, p=pct):
                                 self.tts_status.setText(f"Speaking ({i + 1}/{len(sentences)})…")
                                 self.tts_metrics_lbl.setText(f"🎙️ Speaking ({i + 1}/{len(sentences)}): \"{text_chunk[:40]}…\"")
                                 self.tts_progress_bar.setValue(p)
-                                self.export_wav_btn.setEnabled(True)
-                            QTimer.singleShot(0, _on_play)
+                            self._on_ui(_on_play)
 
                             sd.play(audio, samplerate=sr)
                             sd.wait()
+
+                    if collected:
+                        self._last_generated_audio = collected[0] if len(collected) == 1 else np.concatenate(collected)
 
                     def _stream_finish():
                         self._is_speaking_tts = False
@@ -823,12 +828,13 @@ class VoicePage(QWidget):
                         self.tts_status.setText("Finished")
                         QTimer.singleShot(2500, lambda: self.tts_progress_bar.setVisible(False))
                         if collected:
+                            self.export_wav_btn.setEnabled(True)
                             tot_dur = sum(len(a) for a in collected) / 24000.0
                             tot_time = round(time.time() - t_start, 2)
                             self.tts_metrics_lbl.setText(
                                 f"✅ Streamed {len(collected)} sentences ({tot_dur:.1f}s audio in {tot_time}s · {total_bytes/1024.0:.1f} KB)"
                             )
-                    QTimer.singleShot(0, _stream_finish)
+                    self._on_ui(_stream_finish)
 
                 threading.Thread(target=_stream_worker, daemon=True).start()
                 return
@@ -869,10 +875,10 @@ class VoicePage(QWidget):
 
             def _on_download(bytes_read, total_size):
                 kb = bytes_read / 1024.0
-                def _update_dl():
+                def _update_dl(k=kb):
                     self.tts_progress_bar.setValue(96)
-                    self.tts_metrics_lbl.setText(f"📥 Downloading audio… {kb:.1f} KB received")
-                QTimer.singleShot(0, _update_dl)
+                    self.tts_metrics_lbl.setText(f"📥 Downloading audio… {k:.1f} KB received")
+                self._on_ui(_update_dl)
 
             def _remote_worker():
                 res = generate_remote(
@@ -918,13 +924,11 @@ class VoicePage(QWidget):
 
                         try:
                             import sounddevice as sd
-                            speed = float(self.speed_selector.current) if hasattr(self, "speed_selector") else 1.0
-                            sr = int(24000 * speed)
-                            sd.play(audio, samplerate=sr)
+                            sd.play(audio, samplerate=24000)
 
                             def _wait_done():
                                 sd.wait()
-                                QTimer.singleShot(0, lambda: self.tts_status.setText("Finished"))
+                                self._on_ui(lambda: self.tts_status.setText("Finished"))
                             threading.Thread(target=_wait_done, daemon=True).start()
                         except Exception as e:
                             self.tts_status.setText(f"Playback error: {e}")
@@ -944,7 +948,7 @@ class VoicePage(QWidget):
                         if reply == QMessageBox.StandardButton.Yes:
                             self._speak_apple(text, lang)
 
-                QTimer.singleShot(0, _handle_result)
+                self._on_ui(_handle_result)
 
             threading.Thread(target=_remote_worker, daemon=True).start()
             return
@@ -1020,7 +1024,7 @@ class VoicePage(QWidget):
                 def _done():
                     if self._playing_pid == pid:
                         self._stop_playback()
-                QTimer.singleShot(0, _done)
+                self._on_ui(_done)
 
         threading.Thread(target=_play_worker, daemon=True).start()
 
@@ -1151,8 +1155,11 @@ class MainWindow(QMainWindow):
         self.recording.engine_note.setText(self.engines.describe(self.settings.language))
 
     def _counts(self) -> None:
-        notes = len(self.store.list())
-        tasks = len(self.store.open_tasks())
+        if hasattr(self.store, "counts"):
+            notes, tasks = self.store.counts()
+        else:
+            notes = len(self.store.list())
+            tasks = len(self.store.open_tasks())
         self.nav_buttons["library"].setText(f"All notes  ·  {notes}" if notes else "All notes")
         self.nav_buttons["tasks"].setText(f"Action items  ·  {tasks}" if tasks else "Action items")
 
@@ -1208,7 +1215,16 @@ class MainWindow(QMainWindow):
 
     def _rewrite(self, note_id: int) -> None:
         def work():
-            pipeline.rewrite_notes(self.store, note_id, self.settings, self.writer, progress=self.bridge.status.emit)
+            try:
+                pipeline.rewrite_notes(self.store, note_id, self.settings, self.writer, progress=self.bridge.status.emit)
+                note = self.store.get(note_id)
+                if note and note.get("status") == "writing":
+                    self.store.update(note_id, status="failed")
+                    self.bridge.status.emit("Couldn't write notes")
+            except Exception as e:
+                print(f"[Notes] rewrite {note_id}: {e}", file=sys.stderr)
+                self.store.update(note_id, status="failed")
+                self.bridge.status.emit("Couldn't write notes")
             self.bridge.note_changed.emit(note_id)
 
         self.store.update(note_id, status="writing")

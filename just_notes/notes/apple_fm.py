@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import subprocess
 import sys
 import time
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -19,6 +19,7 @@ from ..paths import app_data_dir
 from .summarize import CallStats, NotesError, read_answer
 
 APPLE_MODEL_NAME = "apple-intelligence"
+_APPLE_FM_AVAILABLE = False
 
 
 def get_apple_fm_bin() -> Optional[Path]:
@@ -60,21 +61,41 @@ def get_apple_fm_bin() -> Optional[Path]:
         return None
 
 
-@lru_cache(maxsize=1)
 def is_apple_fm_available() -> bool:
     """Return True if Apple FoundationModels is available on this Mac."""
+    global _APPLE_FM_AVAILABLE
+    if _APPLE_FM_AVAILABLE:
+        return True
     exe = get_apple_fm_bin()
     if not exe or not exe.exists():
         return False
+    proc = None
     try:
         proc = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        if proc.stdout is None:
+            return False
+        ready, _, _ = select.select([proc.stdout], [], [], 3.0)
+        if not ready:
+            return False
         line = proc.stdout.readline()
-        proc.terminate()
-        proc.wait(timeout=2)
         data = json.loads(line)
-        return bool(data.get("ready"))
+        avail = bool(data.get("ready"))
+        if avail:
+            _APPLE_FM_AVAILABLE = True
+        return avail
     except Exception:
         return False
+    finally:
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1)
+                except Exception:
+                    pass
 
 
 class AppleModel:
@@ -83,13 +104,24 @@ class AppleModel:
     def __init__(self):
         started = time.time()
         self.path = Path(APPLE_MODEL_NAME)
+        self.proc = None
         exe = get_apple_fm_bin()
         if not exe or not exe.exists():
             raise RuntimeError("apple_fm helper binary could not be built or found")
         self.proc = subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        hello = json.loads(self.proc.stdout.readline())
-        if "error" in hello:
-            raise RuntimeError(hello["error"])
+        try:
+            if self.proc.stdout is None:
+                raise RuntimeError("apple_fm helper failed to open stdout")
+            ready, _, _ = select.select([self.proc.stdout], [], [], 5.0)
+            if not ready:
+                raise RuntimeError("apple_fm helper timed out during startup")
+            line = self.proc.stdout.readline()
+            hello = json.loads(line)
+            if "error" in hello:
+                raise RuntimeError(hello["error"])
+        except Exception:
+            self.close()
+            raise
         self.n_ctx = hello.get("context_size", 8192)
         self.load_sec = time.time() - started
 
@@ -99,16 +131,25 @@ class AppleModel:
                 self.proc.terminate()
                 self.proc.wait(timeout=2)
             except Exception:
-                pass
+                try:
+                    self.proc.kill()
+                    self.proc.wait(timeout=1)
+                except Exception:
+                    pass
             self.proc = None
 
     def __del__(self):
         self.close()
 
     def _ask(self, system: str, user: str, max_tokens: int, shaped: bool = False) -> dict:
+        if self.proc is None or self.proc.stdin is None or self.proc.stdout is None:
+            raise RuntimeError("apple_fm helper process is not running")
         self.proc.stdin.write(json.dumps({"system": system, "user": user, "max_tokens": max_tokens, "shaped": shaped}) + "\n")
         self.proc.stdin.flush()
-        return json.loads(self.proc.stdout.readline())
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError("apple_fm helper exited unexpectedly")
+        return json.loads(line)
 
     def notes(self, system: str, user: str, max_tokens: int = 1500) -> tuple:
         """(notes dict as the model wrote it, CallStats, raw text), matching NotesModel.notes."""

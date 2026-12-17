@@ -121,3 +121,28 @@ def test_rename_speakers_updates_notes_and_preserves_done_tasks(tmp_path):
     assert note2["done_tasks"] == [0]
     assert note2["notes"]["action_items"][0]["who"] == "Ram"
     assert note2["notes"]["summary"] == "Sahas and Ram agreed on launch."
+
+
+def test_store_counts_and_bulk_queries_avoid_n_plus_one(store, monkeypatch):
+    n1 = store.add("Meeting 1", kind="meeting", created=100, speakers={"S1": "Alice"}, notes=NOTES)
+    n2 = store.add("Memo 1", kind="memo", created=200, speakers={"S1": "Bob"},
+                   notes={"summary": "Solo", "key_points": [], "decisions": [],
+                          "action_items": [{"who": "S1", "what": "Send notes", "when": "", "at": "0:05"}]})
+    store.add("Empty", kind="memo", created=300)
+    store.set_task_done(n1, 0, True)
+
+    assert store.counts() == (3, 2)
+
+    # list() and open_tasks() must not fall back to per-note store.get()
+    monkeypatch.setattr(store, "get", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("N+1 store.get() called")))
+
+    all_notes = store.list()
+    assert len(all_notes) == 3
+    assert len(store.list(kind="memo")) == 2
+    assert next(n for n in all_notes if n["id"] == n1)["done_tasks"] == [0]
+
+    tasks = store.open_tasks()
+    assert [t["what"] for t in tasks] == ["Book a room", "Send notes"]
+    assert tasks[0]["speakers"] == {"S1": "Alice"}
+    assert tasks[1]["speakers"] == {"S1": "Bob"}
+    assert store.counts() == (3, 2)

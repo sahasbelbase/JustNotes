@@ -186,7 +186,7 @@ def when(created: float) -> str:
         return f"Yesterday {hm}"
     if days < 7:
         return time.strftime("%a ", t) + hm
-    return time.strftime("%-d %b %Y", t)
+    return f"{t.tm_mday} {time.strftime('%b %Y', t)}"
 
 
 def day_group(created: float) -> str:

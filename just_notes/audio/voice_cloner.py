@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 import io
 import json
-import os
+import re
 import sys
 import threading
 import urllib.error
@@ -95,14 +95,50 @@ def get_tts_cache_dir() -> Path:
     return p
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
 def normalize_server_url(url: str) -> str:
-    """Ensure URL has scheme and strip trailing slashes."""
+    """Ensure URL has scheme, strip trailing slashes, and enforce HTTPS for non-loopback hosts."""
     url = (url or "").strip()
     if not url:
         return ""
-    if not url.startswith("http://") and not url.startswith("https://"):
+    if "://" not in url:
         url = "https://" + url
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if not parsed.netloc or not host or scheme not in ("http", "https"):
+        raise ValueError("Invalid voice server URL")
+    if scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise ValueError("Remote voice server URL must use HTTPS")
     return url.rstrip("/")
+
+
+def _decode_wav_bytes(wav_bytes: bytes) -> Tuple[Optional[np.ndarray], Optional[str]]:
+    """Decode WAV bytes (1/2/3/4-byte PCM, mono or multi-channel) into float32 mono array."""
+    import wave
+
+    with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+        nchannels = w.getnchannels()
+        sampwidth = w.getsampwidth()
+        nframes = w.getnframes()
+        raw_frames = w.readframes(nframes)
+
+    if sampwidth == 1:
+        audio = (np.frombuffer(raw_frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif sampwidth == 2:
+        audio = np.frombuffer(raw_frames, dtype="<i2").astype(np.float32) / 32768.0
+    elif sampwidth == 3:
+        b = np.frombuffer(raw_frames, dtype=np.uint8).reshape(-1, 3)
+        audio = (np.pad(b, ((0, 0), (1, 0))).view("<i4").ravel() >> 8).astype(np.float32) / 8388608.0
+    elif sampwidth == 4:
+        audio = np.frombuffer(raw_frames, dtype="<i4").astype(np.float32) / 2147483648.0
+    else:
+        return None, f"Unsupported WAV sample width: {sampwidth} bytes"
+    if nchannels > 1:
+        audio = audio.reshape(-1, nchannels).mean(axis=1).astype(np.float32)
+    return audio, None
 
 
 def test_remote_server(server_url: str, timeout: float = 6.0) -> Tuple[bool, str]:
@@ -154,7 +190,10 @@ def generate_remote(
     Send text and enrolled reference audio to the Kaggle / Cloud GPU server.
     Returns SynthesisResult(audio_float32, error_message, stats_dict).
     """
-    norm_url = normalize_server_url(server_url)
+    try:
+        norm_url = normalize_server_url(server_url)
+    except ValueError as e:
+        return SynthesisResult(None, str(e), {})
     if not norm_url:
         return SynthesisResult(None, "Kaggle server URL is not configured", {})
 
@@ -267,25 +306,9 @@ def generate_remote(
             if not wav_bytes:
                 return None, "Server did not return valid audio data", {}
 
-            # Parse WAV bytes into float32 numpy array
-            import wave
-            with wave.open(io.BytesIO(wav_bytes), "rb") as w:
-                nchannels = w.getnchannels()
-                sampwidth = w.getsampwidth()
-                framerate = w.getframerate()
-                nframes = w.getnframes()
-                raw_frames = w.readframes(nframes)
-
-                if sampwidth == 2:
-                    data = np.frombuffer(raw_frames, dtype=np.int16)
-                    audio = data.astype(np.float32) / 32768.0
-                elif sampwidth == 4:
-                    data = np.frombuffer(raw_frames, dtype=np.int32)
-                    audio = data.astype(np.float32) / 2147483648.0
-                else:
-                    audio = data.astype(np.float32)
-                if audio.ndim > 1:
-                    audio = np.mean(audio, axis=-1)
+            audio, wav_err = _decode_wav_bytes(wav_bytes)
+            if wav_err:
+                return None, wav_err, {}
 
             dur = len(audio) / 24000.0 if audio is not None else 0.0
             ratio = (dur / elapsed) if elapsed > 0 else 1.0

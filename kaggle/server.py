@@ -18,13 +18,14 @@ for pkg in ["omnivoice", "fastapi", "uvicorn"]:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", pkg], check=True)
 
 import base64
+import hashlib
 import io
 import re
 import tempfile
-import threading
 import time
 import urllib.request
-from pathlib import Path
+from collections import OrderedDict
+from typing import Optional
 
 import numpy as np
 import scipy.io.wavfile
@@ -34,7 +35,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
-from typing import Optional
 from omnivoice import OmniVoice
 
 CHANNEL = os.environ.get("JUSTNOTES_CHANNEL", "justnotes_voice_sahas")
@@ -44,9 +44,9 @@ app = FastAPI(title="Just Notes Voice Cloning Server")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Accept", "Authorization"],
 )
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -60,7 +60,18 @@ model = OmniVoice.from_pretrained(
 )
 print(f"--> OmniVoice loaded successfully on {DEVICE}!")
 
-prompt_cache = {}
+MAX_PROMPT_CACHE = 32
+MAX_REF_AUDIO_BYTES = 10 * 1024 * 1024
+MAX_TEXT_CHARS = 5000
+
+prompt_cache: "OrderedDict[str, object]" = OrderedDict()
+
+
+def _cache_set(key: str, val: object) -> None:
+    prompt_cache[key] = val
+    prompt_cache.move_to_end(key)
+    while len(prompt_cache) > MAX_PROMPT_CACHE:
+        prompt_cache.popitem(last=False)
 
 LANG_MAP = {
     "ne": "npi",
@@ -100,20 +111,25 @@ def clone_voice(req: CloneRequest):
     text = (req.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Text cannot be empty")
+    if len(text) > MAX_TEXT_CHARS:
+        raise HTTPException(status_code=413, detail="Text exceeds maximum length")
 
     speaker_key = req.speaker_id or "default"
     prompt = None
 
     if req.ref_audio_b64:
         try:
-            ref_bytes = base64.b64decode(req.ref_audio_b64)
+            ref_bytes = base64.b64decode(req.ref_audio_b64, validate=True)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Invalid base64 audio: {e}")
+        if len(ref_bytes) > MAX_REF_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="Reference audio exceeds maximum size")
 
-        ref_hash = hash(ref_bytes)
+        ref_hash = hashlib.sha256(ref_bytes).hexdigest()
         if ref_hash in prompt_cache:
             prompt = prompt_cache[ref_hash]
-            prompt_cache[speaker_key] = prompt
+            prompt_cache.move_to_end(ref_hash)
+            _cache_set(speaker_key, prompt)
         else:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
                 tmp.write(ref_bytes)
@@ -124,16 +140,17 @@ def clone_voice(req: CloneRequest):
                     ref_audio=tmp_path,
                     ref_text=req.ref_text or "Reference voice audio sample",
                 )
-                prompt_cache[ref_hash] = prompt
-                prompt_cache[speaker_key] = prompt
+                _cache_set(ref_hash, prompt)
+                _cache_set(speaker_key, prompt)
             finally:
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
     elif speaker_key in prompt_cache:
         prompt = prompt_cache[speaker_key]
+        prompt_cache.move_to_end(speaker_key)
     elif prompt_cache:
-        # Fallback to the first available cached prompt
-        prompt = next(iter(prompt_cache.values()))
+        # Fallback to the most recently used cached prompt
+        prompt = next(reversed(prompt_cache.values()))
     else:
         raise HTTPException(
             status_code=400,

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import time
 import wave
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -116,15 +115,22 @@ def write_take_wav(path: Path, audio: np.ndarray, sr: int = SAMPLE_RATE) -> None
 
 
 def read_take_wav(path: Path) -> Optional[np.ndarray]:
-    """Read 16-bit mono WAV into float32 array [-1.0, 1.0]."""
-    if not Path(path).exists():
+    """Read WAV (any common bit depth/channels) into 16 kHz mono float32 array [-1.0, 1.0]."""
+    p = Path(path)
+    if not p.exists():
         return None
     try:
-        with wave.open(str(path), "rb") as w:
-            n_frames = w.getnframes()
-            data = w.readframes(n_frames)
-            raw = np.frombuffer(data, dtype="<i2").astype(np.float32)
-            return raw / (2 ** 15)
+        from math import gcd
+
+        from ..voice_files import read_wav
+
+        audio, sr = read_wav(p)
+        if sr != SAMPLE_RATE and len(audio) > 0:
+            from scipy.signal import resample_poly
+
+            g = gcd(SAMPLE_RATE, sr)
+            audio = resample_poly(audio, SAMPLE_RATE // g, sr // g).astype(np.float32)
+        return audio
     except Exception:
         return None
 
@@ -143,10 +149,14 @@ class VoiceProfile:
         rel = self.clips.get(phrase_id)
         if not rel:
             return None
+        rel_path = Path(rel)
+        if rel_path.is_absolute():
+            return None
         for base in [voice_profile_dir(), just_talk_voice_profile_dir()]:
-            p = base / rel
-            if p.exists():
-                return p
+            base_resolved = base.resolve()
+            candidate = (base / rel_path).resolve()
+            if candidate.is_relative_to(base_resolved) and candidate.exists() and candidate.is_file():
+                return candidate
         return None
 
     @property
@@ -238,11 +248,9 @@ def build_voice_profile(
     """
     base = base_dir or voice_profile_dir()
     clips_dir = base / "clips"
-    clips_dir.mkdir(parents=True, exist_ok=True)
 
     cleaned_takes: Dict[str, np.ndarray] = {}
     embeddings: List[np.ndarray] = []
-    saved_clips: Dict[str, str] = {}
 
     for phrase in ENROLLMENT_PHRASES:
         pid = phrase["id"]
@@ -261,11 +269,6 @@ def build_voice_profile(
         cleaned_takes[pid] = clean
         embeddings.append(emb)
 
-        # Save audio clip
-        clip_path = clips_dir / f"{pid}.wav"
-        write_take_wav(clip_path, clean, sr=SAMPLE_RATE)
-        saved_clips[pid] = str(clip_path.relative_to(base))
-
     # Pairwise cosine similarities
     sims = []
     for i in range(len(embeddings)):
@@ -279,6 +282,14 @@ def build_voice_profile(
             f"Recordings did not sound alike (consistency {consistency:.2f}, needs >= {MIN_CONSISTENCY:.2f}). "
             "Please record in a quieter space and keep the same distance from the mic."
         )
+
+    # Write clips only after all takes pass quality and consistency checks
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    saved_clips: Dict[str, str] = {}
+    for pid, clean in cleaned_takes.items():
+        clip_path = clips_dir / f"{pid}.wav"
+        write_take_wav(clip_path, clean, sr=SAMPLE_RATE)
+        saved_clips[pid] = str(clip_path.relative_to(base))
 
     # Average and normalize embedding
     mean_emb = np.mean(embeddings, axis=0)
@@ -302,6 +313,13 @@ def _slugify(name: str) -> str:
 
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (name or "").strip().lower()).strip("_")
     return slug or "speaker"
+
+
+def _voiceprint_stem(name: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha1((name or "").encode("utf-8")).hexdigest()[:6]
+    return f"{_slugify(name)}_{digest}"
 
 
 @dataclass
@@ -370,21 +388,31 @@ def save_team_voiceprint(
     threshold: float = 0.62,
     base_dir: Optional[Path] = None,
     source: str = "enrolled",
+    is_embedding: Optional[bool] = None,
 ) -> Tuple[Optional[TeamVoiceprint], str]:
     """Enroll a teammate from ~15s audio (or a pre-computed 512-d embedding) and persist to voice_profiles/."""
     clean_name = (name or "").strip()
     if not clean_name:
         return None, "Please enter a name for this speaker."
 
-    arr = np.asarray(audio_or_emb, dtype=np.float32).ravel()
+    raw_arr = np.asarray(audio_or_emb, dtype=np.float32)
     duration_sec = 0.0
-    if arr.ndim == 1 and len(arr) <= 1024 and len(arr) >= 4:
-        # Pre-computed embedding
+    if is_embedding is None:
+        is_emb = raw_arr.ndim == 1 and (
+            len(raw_arr) == SpeakerRecognizer.EMBEDDING_DIM
+            or (len(raw_arr) in (8, 16) and recognizer is None)
+        )
+    else:
+        is_emb = bool(is_embedding)
+
+    if is_emb:
+        arr = raw_arr.ravel()
         norm = float(np.linalg.norm(arr))
-        if norm <= 1e-6:
+        if norm <= 1e-6 or len(arr) < 4:
             return None, "Voiceprint embedding is empty."
         final_emb = (arr / norm).astype(np.float32)
     else:
+        arr = raw_arr.ravel()
         if recognizer is None:
             recognizer = SpeakerRecognizer()
         cleaned = clean_take_audio(arr, sr=SAMPLE_RATE)
@@ -421,7 +449,16 @@ def save_team_voiceprint(
     )
     base = base_dir or team_voiceprints_dir()
     base.mkdir(parents=True, exist_ok=True)
-    target = base / f"{_slugify(clean_name)}.json"
+    target: Optional[Path] = None
+    for existing in sorted(base.glob("*.json")):
+        try:
+            if json.loads(existing.read_text(encoding="utf-8")).get("name") == clean_name:
+                target = existing
+                break
+        except Exception:
+            continue
+    if target is None:
+        target = base / f"{_voiceprint_stem(clean_name)}.json"
     tmp = target.with_suffix(".tmp")
     tmp.write_text(json.dumps(asdict(tv), indent=2), encoding="utf-8")
     tmp.replace(target)
@@ -433,14 +470,18 @@ def delete_team_voiceprint(name: str, base_dir: Optional[Path] = None) -> bool:
     if not base.exists():
         return False
     removed = False
+    stems = {_voiceprint_stem(name), _slugify(name)}
     for p in list(base.glob("*.json")):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-            if d.get("name") == name or p.stem == _slugify(name):
+        except Exception:
+            if p.stem in stems:
                 p.unlink(missing_ok=True)
                 removed = True
-        except Exception:
             continue
+        if d.get("name") == name:
+            p.unlink(missing_ok=True)
+            removed = True
     return removed
 
 

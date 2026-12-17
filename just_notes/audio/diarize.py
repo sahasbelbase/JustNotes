@@ -161,6 +161,7 @@ def is_overlapping_speech(
     sub_hop_sec: float = 0.4,
     overlap_sim: float = 0.50,
     close_margin: float = 0.07,
+    seg_emb: Optional[np.ndarray] = None,
 ) -> bool:
     """Detect whether two speakers are talking simultaneously within `segment`."""
     if recognizer is None or len(segment) < int(1.0 * sr):
@@ -174,9 +175,13 @@ def is_overlapping_speech(
         if c is not None and np.linalg.norm(c) > 1e-6:
             references.append((f"__c{idx}", c / np.linalg.norm(c)))
 
+    if len(references) < 2:
+        return False
+
     # Check whole-segment similarity against known references for simultaneous double activation
-    seg_emb = recognizer.extract_embedding(segment)
-    if seg_emb is not None and len(references) >= 2:
+    if seg_emb is None:
+        seg_emb = recognizer.extract_embedding(segment)
+    if seg_emb is not None:
         sn = float(np.linalg.norm(seg_emb))
         if sn > 1e-6:
             u = seg_emb / sn
@@ -201,12 +206,11 @@ def is_overlapping_speech(
         if e is None or np.linalg.norm(e) <= 1e-6:
             continue
         ue = e / np.linalg.norm(e)
-        if len(references) >= 2:
-            scores = sorted(((n, float(np.dot(ue, r))) for n, r in references), key=lambda x: x[1], reverse=True)
-            if scores[0][1] >= overlap_sim and scores[1][1] >= overlap_sim and (scores[0][1] - scores[1][1]) <= close_margin:
-                return True
-            if scores[0][1] >= overlap_sim:
-                sub_winners.append(scores[0][0])
+        scores = sorted(((n, float(np.dot(ue, r))) for n, r in references), key=lambda x: x[1], reverse=True)
+        if scores[0][1] >= overlap_sim and scores[1][1] >= overlap_sim and (scores[0][1] - scores[1][1]) <= close_margin:
+            return True
+        if scores[0][1] >= overlap_sim:
+            sub_winners.append(scores[0][0])
 
     # Require alternation (a speaker re-appearing after another) rather than a one-way transition
     if len(sub_winners) >= 3 and len(segment) <= int(3.0 * sr):
@@ -248,11 +252,11 @@ def diarize_audio(
             out.append(DiarizedSegment(start_s, end_s, speaker, 0.0, False))
             continue
 
-        if is_overlapping_speech(seg, recognizer, enrolled_profiles=enrolled, centroids=centroids, sr=sr):
+        emb = recognizer.extract_embedding(seg)
+        if is_overlapping_speech(seg, recognizer, enrolled_profiles=enrolled, centroids=centroids, sr=sr, seg_emb=emb):
             out.append(DiarizedSegment(start_s, end_s, OVERLAPPING_LABEL, 0.0, True))
             continue
 
-        emb = recognizer.extract_embedding(seg)
         if emb is None:
             speaker = out[-1].speaker if out else (f"{prefix}1")
             out.append(DiarizedSegment(start_s, end_s, speaker, 0.0, False))

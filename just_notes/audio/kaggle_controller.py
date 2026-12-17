@@ -11,16 +11,14 @@ import os
 import re
 import shutil
 import subprocess
-import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-from ..paths import app_data_dir
 from ..settings import Settings
-from .voice_cloner import test_remote_server
+from .voice_cloner import normalize_server_url, test_remote_server
 
 DEFAULT_KERNEL_ID = "sahasbelbase/justnotes-voice-server"
 DEFAULT_CHANNEL = "justnotes_voice_sahas"
@@ -162,6 +160,8 @@ def poll_channel_for_url(
     Poll the sync channel until the Kaggle server publishes its live HTTPS URL.
     Verifies /health before returning.
     """
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", channel or ""):
+        raise ValueError("Invalid Kaggle discovery channel")
     poll_url = f"https://ntfy.sh/{channel}/raw?poll=1&since=10m"
     deadline = time.time() + timeout_s
 
@@ -169,10 +169,14 @@ def poll_channel_for_url(
         try:
             req = urllib.request.Request(poll_url, headers={"User-Agent": "JustNotes/1.0"})
             with urllib.request.urlopen(req, timeout=5) as resp:
-                text = resp.read().decode("utf-8").strip()
+                try:
+                    raw = resp.read(65536)
+                except TypeError:
+                    raw = resp.read()
+                text = raw[:65536].decode("utf-8", errors="replace").strip()
                 matches = re.findall(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", text)
                 if matches:
-                    candidate = matches[-1]
+                    candidate = normalize_server_url(matches[-1])
                     if status_cb:
                         status_cb(f"Testing endpoint {candidate}…")
                     ok, _ = test_remote_server(candidate, timeout=4.0)

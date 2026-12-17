@@ -3,14 +3,15 @@ the rest of the design (call audio, cloud AI, voice training) appears when it is
 
 from __future__ import annotations
 
-import subprocess
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
+from .. import contribute
 from ..mcp_server import claude_mcp_config
 from ..paths import app_data_dir, model_home
 from ..notes.apple_fm import APPLE_MODEL_NAME, is_apple_fm_available
@@ -19,7 +20,7 @@ from ..settings import (DEFAULT_CLOUD_API_BASE, DEFAULT_CLOUD_MODEL, NOTES_MODEL
 from . import icons
 from .widgets import Card, button, clear, dot, eyebrow, label
 
-VERSION = "0.1.0"
+VERSION = "1.0.0"
 
 
 def _row(title: str, control, help_text: str = "") -> QWidget:
@@ -60,6 +61,109 @@ def _size(path: Path) -> str:
     return f"{total / 1e9:.1f} GB" if total >= 1e9 else f"{total / 1e6:.0f} MB"
 
 
+def _clear_layout_immediate(layout) -> None:
+    while layout.count():
+        item = layout.takeAt(0)
+        w = item.widget()
+        if w is not None:
+            w.setParent(None)
+            w.deleteLater()
+        elif item.layout() is not None:
+            _clear_layout_immediate(item.layout())
+
+
+def _render_shared_items(target_layout: QVBoxLayout, error_label: QLabel, on_changed=None) -> list:
+    """Render `list_shared_items()` rows with per-item Delete buttons into `target_layout`."""
+    _clear_layout_immediate(target_layout)
+    items = contribute.list_shared_items()
+    if not items:
+        target_layout.addWidget(label("No items shared yet.", "helpText"))
+        return items
+
+    for item in reversed(items):
+        item_id = str(item.get("id") or "")
+        row_card = Card("surfaceRaised", spacing=4)
+        top = QHBoxLayout()
+        speaker = str(item.get("speaker") or "Speaker")
+        repo = str(item.get("repo_id") or "")
+        kind = "Text + audio" if item.get("include_audio") else "Text only"
+        meta = " · ".join(part for part in (speaker, kind, repo) if part)
+        top.addWidget(label(meta, "helpText", bold=True), 1)
+        del_btn = QPushButton("Delete")
+        del_btn.setObjectName("chipBtn")
+        del_btn.setProperty("shared_item_id", item_id)
+        del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        del_btn.setStyleSheet("color: #DC2626; border: 1px solid rgba(220,38,38,0.3); border-radius: 6px; padding: 3px 10px;")
+
+        def _delete(_=False, iid=item_id):
+            error_label.setText("")
+            error_label.setVisible(False)
+            try:
+                contribute.delete_shared_item(iid)
+            except Exception as exc:
+                error_label.setText(str(exc) or "Could not delete shared item.")
+                error_label.setVisible(True)
+                return
+            _render_shared_items(target_layout, error_label, on_changed=on_changed)
+            if on_changed is not None:
+                on_changed()
+
+        del_btn.clicked.connect(_delete)
+        top.addWidget(del_btn)
+        row_card.box.addLayout(top)
+        preview = str(item.get("text") or "").strip()
+        if len(preview) > 160:
+            preview = preview[:157] + "..."
+        row_card.box.addWidget(label(preview, wrap=True))
+        target_layout.addWidget(row_card)
+    return items
+
+
+class SharedItemsDialog(QDialog):
+    """Dialog showing `list_shared_items()` with a Delete button per item."""
+
+    items_changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("View & delete shared items")
+        self.setMinimumWidth(560)
+        self.setMinimumHeight(400)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(10)
+        outer.addWidget(label("Shared training data items", size=16, bold=True))
+        outer.addWidget(label(
+            "Deleting an item removes it from your private Hugging Face dataset repository and from your local share log.",
+            "helpText",
+            wrap=True,
+        ))
+
+        self.error_label = label("", color="#DC2626", wrap=True)
+        self.error_label.setVisible(False)
+        outer.addWidget(self.error_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        self.list_layout = QVBoxLayout(container)
+        self.list_layout.setContentsMargins(0, 0, 0, 0)
+        self.list_layout.setSpacing(8)
+        scroll.setWidget(container)
+        outer.addWidget(scroll, 1)
+
+        footer = QHBoxLayout()
+        footer.addStretch()
+        footer.addWidget(button("Close", on_click=self.accept))
+        outer.addLayout(footer)
+
+        self.refresh()
+
+    def refresh(self) -> None:
+        _render_shared_items(self.list_layout, self.error_label, on_changed=self.items_changed.emit)
+
+
 class SettingsPage(QWidget):
     appearance_changed = Signal(str)
     mcp_changed = Signal(bool, int)
@@ -88,7 +192,11 @@ class SettingsPage(QWidget):
                 ("Voice profile", "soundwave", self._voice_profile),
                 ("Languages and speech", "language", self._languages),
             ]),
-            ("Notes", [("Note writing", "sparkles", self._writing), ("Privacy", "lock", self._privacy)]),
+            ("Notes", [
+                ("Note writing", "sparkles", self._writing),
+                ("Privacy", "lock", self._privacy),
+                ("Training data (opt-in)", "flag", self._training_data),
+            ]),
             ("Integrations", [("Local MCP", "terminal", self._mcp)]),
             ("Models", [("Downloads", "memory", self._downloads)]),
             ("", [("About", "refresh", self._about)]),
@@ -156,11 +264,12 @@ class SettingsPage(QWidget):
 
     def _general(self, box) -> None:
         card = Card()
-        card.box.addWidget(_row("Appearance", self._combo([("system", "Same as macOS"), ("light", "Light"), ("dark", "Dark")],
+        card.box.addWidget(_row("Appearance", self._combo([("system", "Same as system"), ("light", "Light"), ("dark", "Dark")],
                                                           self.settings.appearance,
                                                           lambda v: (self._save(appearance=v), self.appearance_changed.emit(v)))))
-        card.box.addWidget(_row("Your library", button("Show in Finder", on_click=lambda: subprocess.run(["open", str(app_data_dir())])),
-                                "Notes, transcripts and recordings are kept in this folder on this Mac."))
+        open_label = "Show in Finder" if sys.platform == "darwin" else "Open data folder"
+        card.box.addWidget(_row("Your library", button(open_label, on_click=lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_data_dir())))),
+                                "Notes, transcripts and recordings are kept in this folder on this device."))
         box.addWidget(card)
 
     def _audio(self, box) -> None:
@@ -172,10 +281,14 @@ class SettingsPage(QWidget):
         except Exception:
             devices = []
         card.box.addWidget(_row("Microphone", label(devices[0] if devices else "No microphone found"),
-                                "Just Notes uses the microphone macOS is set to use."))
+                                "Just Notes uses your system default microphone."))
         from ..audio.call_recorder import is_call_audio_available
         has_call = is_call_audio_available()
-        card.box.addWidget(_row("Online calls", _status("ScreenCaptureKit ready" if has_call else "Not available", ok=has_call),
+        call_ready = (
+            "ScreenCaptureKit ready" if sys.platform == "darwin"
+            else ("System loopback ready" if sys.platform == "win32" else "System call audio ready")
+        )
+        card.box.addWidget(_row("Online calls", _status(call_ready if has_call else "Not available", ok=has_call),
                                 "Captures Zoom, Google Meet or Teams meeting audio in sync with the room microphone."))
         card.box.addWidget(_row("Keep the audio", self._combo([("always", "With each note"), ("never", "Delete once notes are written")],
                                                               self.settings.keep_audio, lambda v: self._save(keep_audio=v)),
@@ -320,10 +433,10 @@ class SettingsPage(QWidget):
                                                               self.settings.language, lambda v: self._save(language=v))))
         nepali, english = self.engines.names()
         card.box.addWidget(_row("Nepali speech", _status(nepali or "Kriti not found", bool(nepali)),
-                                "Kriti, on this Mac. Shared with Just Talk, not downloaded twice."))
+                                "Kriti, on this device. Shared with Just Talk, not downloaded twice."))
         card.box.addWidget(_row("English speech", _status(english or "Not available", bool(english)),
-                                "Apple speech in the Mac app. Run from source, Whisper stands in."))
-        card.box.addWidget(_row("Who said what", _status("Speaker voices (CAM++), on this Mac"),
+                                "Apple speech in the macOS app; Whisper stands in when running from source or on Windows/Linux."))
+        card.box.addWidget(_row("Who said what", _status("Speaker voices (CAM++), on this device"),
                                 "Voices are told apart as people talk. Name them on the notes page."))
         box.addWidget(card)
 
@@ -339,7 +452,7 @@ class SettingsPage(QWidget):
             options.append((APPLE_MODEL_NAME, "Apple Intelligence (macOS built-in, 0 MB)"))
         options.extend(folder_models)
         card.box.addWidget(_row("Notes model", self._combo(options, self.settings.notes_model, lambda v: self._save(notes_model=v)),
-                                "Runs on this Mac. Which model writes the best notes is being measured on real meetings."))
+                                "Runs on this device unless Cloud LLM is enabled below."))
         card.box.addWidget(_row("Notes include", label("A short summary, decisions, action items (who, what, by when) and key points")))
         card.box.addWidget(_row("How notes read", label("Notes keep what was said and never flip a \"not\". Plain sentences, "
                                                         "no dashes or semicolons, no filler.", wrap=True)))
@@ -431,7 +544,7 @@ class SettingsPage(QWidget):
             )
             self._privacy_lock.setPixmap(icons.pixmap("lock", color="#F59E0B", size=20))
         else:
-            self._privacy_title.setText("Everything stays on this Mac")
+            self._privacy_title.setText("Everything stays on this device")
             self._privacy_body.setText(
                 "Audio, transcripts and notes are kept here and nothing is sent anywhere while Cloud LLM is off."
             )
@@ -451,6 +564,137 @@ class SettingsPage(QWidget):
         card.box.addLayout(row)
         box.addWidget(card)
         self._refresh_privacy()
+
+    def _refresh_shared_items_card(self) -> None:
+        if not hasattr(self, "_shared_list_layout"):
+            return
+        items = _render_shared_items(self._shared_list_layout, self._shared_error_label)
+        if hasattr(self, "_shared_summary_label"):
+            count = len(items)
+            self._shared_summary_label.setText(
+                f"{count} shared item(s) recorded locally." if count else "No shared items recorded."
+            )
+
+    def _open_shared_items_dialog(self) -> None:
+        dlg = SharedItemsDialog(self)
+        dlg.items_changed.connect(self._refresh_shared_items_card)
+        dlg.exec()
+        self._refresh_shared_items_card()
+
+    def _training_data(self, box) -> None:
+        card = Card()
+        card.box.addWidget(eyebrow("Training data (opt-in)"))
+
+        info = Card("surfaceRaised")
+        info.box.addWidget(label(
+            "Off by default · Nothing is ever uploaded automatically in the background. "
+            "When enabled, you can manually open 'Contribute…' on a note, inspect and edit PII-redacted text "
+            "(names, emails, phone numbers, and numbers replaced with placeholders), and upload only what you select "
+            "to your own private Hugging Face dataset. Speaker voiceprints and embeddings are never shared.",
+            "helpText",
+            wrap=True,
+        ))
+        card.box.addWidget(info)
+
+        self.contribute_consent_check = QCheckBox(
+            "I understand and consent to manually reviewing and uploading redacted items to my private dataset"
+        )
+        self.contribute_consent_check.setChecked(bool(self.settings.contribute_consent_confirmed))
+
+        self.contribute_enable_check = QCheckBox("Enable 'Contribute…' button on notes (off by default)")
+        self.contribute_enable_check.setChecked(
+            bool(self.settings.contribute_enabled) and bool(self.settings.contribute_consent_confirmed)
+        )
+        self.contribute_enable_check.setEnabled(bool(self.settings.contribute_consent_confirmed))
+
+        def _on_consent(checked: bool) -> None:
+            if checked:
+                self.contribute_enable_check.setEnabled(True)
+                self._save(contribute_consent_confirmed=True)
+            else:
+                self.contribute_enable_check.blockSignals(True)
+                self.contribute_enable_check.setChecked(False)
+                self.contribute_enable_check.blockSignals(False)
+                self.contribute_enable_check.setEnabled(False)
+                self._save(contribute_consent_confirmed=False, contribute_enabled=False)
+
+        def _on_enable(checked: bool) -> None:
+            if checked and not self.contribute_consent_check.isChecked():
+                self.contribute_enable_check.blockSignals(True)
+                self.contribute_enable_check.setChecked(False)
+                self.contribute_enable_check.blockSignals(False)
+                self._save(contribute_enabled=False)
+                return
+            self._save(contribute_enabled=bool(checked))
+
+        self.contribute_consent_check.toggled.connect(_on_consent)
+        self.contribute_enable_check.toggled.connect(_on_enable)
+
+        self.contribute_repo_edit = QLineEdit(self.settings.contribute_repo_id or "")
+        self.contribute_repo_edit.setPlaceholderText("SahasBelbase/justnotes-private-data")
+        self.contribute_repo_edit.setMinimumWidth(340)
+        self.contribute_repo_edit.textChanged.connect(
+            lambda txt: self._save(contribute_repo_id=txt.strip())
+        )
+        self.contribute_repo_edit.editingFinished.connect(
+            lambda: self._save(contribute_repo_id=self.contribute_repo_edit.text().strip())
+        )
+
+        self.contribute_token_edit = QLineEdit(contribute.load_contribute_token())
+        self.contribute_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.contribute_token_edit.setPlaceholderText("hf_...")
+        self.contribute_token_edit.setMinimumWidth(340)
+        self.contribute_token_status = label(
+            "Stored with owner-only permissions (0600) on this device."
+            if self.contribute_token_edit.text().strip()
+            else "Not set. Stored with owner-only permissions (0600) on this device.",
+            "helpText",
+        )
+
+        def _save_token() -> None:
+            val = self.contribute_token_edit.text()
+            contribute.save_contribute_token(val)
+            has_token = bool(val.strip())
+            self.contribute_token_status.setText(
+                "Saved with owner-only permissions (0600)." if has_token else "Hugging Face token cleared."
+            )
+
+        self.contribute_token_edit.textChanged.connect(lambda _txt: _save_token())
+        self.contribute_token_edit.editingFinished.connect(_save_token)
+
+        card.box.addWidget(_row("Consent", self.contribute_consent_check,
+                                "Explicit consent is required before enabling contribution."))
+        card.box.addWidget(_row("Contribute", self.contribute_enable_check,
+                                "Only adds a manual review button on notes; never uploads automatically."))
+        card.box.addWidget(_row("Private HF dataset", self.contribute_repo_edit,
+                                "Private Hugging Face dataset repo ID (e.g. SahasBelbase/justnotes-private-data)."))
+        card.box.addWidget(_row("HF token", self.contribute_token_edit))
+        card.box.addWidget(_row("", self.contribute_token_status))
+        box.addWidget(card)
+
+        shared_card = Card()
+        shared_card.box.addWidget(eyebrow("View & delete shared items"))
+        self._shared_summary_label = label("", "helpText", wrap=True)
+        shared_card.box.addWidget(self._shared_summary_label)
+
+        actions_row = QHBoxLayout()
+        self.view_shared_btn = button("View & delete shared items…", on_click=self._open_shared_items_dialog)
+        actions_row.addWidget(self.view_shared_btn)
+        actions_row.addWidget(button("Refresh", icon="refresh", on_click=self._refresh_shared_items_card))
+        actions_row.addStretch()
+        shared_card.box.addLayout(actions_row)
+
+        self._shared_error_label = label("", color="#DC2626", wrap=True)
+        self._shared_error_label.setVisible(False)
+        shared_card.box.addWidget(self._shared_error_label)
+
+        shared_list_widget = QWidget()
+        self._shared_list_layout = QVBoxLayout(shared_list_widget)
+        self._shared_list_layout.setContentsMargins(0, 4, 0, 0)
+        self._shared_list_layout.setSpacing(6)
+        shared_card.box.addWidget(shared_list_widget)
+        box.addWidget(shared_card)
+        self._refresh_shared_items_card()
 
     def _mcp(self, box) -> None:
         card = Card()
@@ -535,7 +779,7 @@ class SettingsPage(QWidget):
             row = QHBoxLayout()
             row.setContentsMargins(0, 6, 0, 6)
             row.addWidget(label(title), 1)
-            row.addWidget(_status(f"Ready · {_size(path)}" if path.exists() else "Not on this Mac", path.exists()))
+            row.addWidget(_status(f"Ready · {_size(path)}" if path.exists() else "Not downloaded", path.exists()))
             card.box.addLayout(row)
         box.addWidget(card)
         box.addWidget(label("Models are read from Just Notes' own folder first, then from Just Talk's, so shared models "

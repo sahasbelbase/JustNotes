@@ -4,18 +4,23 @@ tapping a time plays the recording from there, so anything important can be chec
 from __future__ import annotations
 
 import re
+import threading
 from pathlib import Path
+from typing import Optional
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QSlider, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
+from .. import contribute
 from ..audio.diarize import OVERLAPPING_LABEL
 from ..audio.tts import SpeechSynthesizer, note_to_speech_briefing
 from ..audio.voice_profile import extract_speaker_embedding_from_note, save_team_voiceprint
 from ..live import turns
+from ..notes.apple_fm import APPLE_MODEL_NAME
 from ..notes.summarize import to_markdown
+from ..settings import Settings
 from . import icons
 from .widgets import (deadline, SPEAKER_COLORS, Card, button, clear, clock, dot, eyebrow, label, lang_chip, seconds, speaker_name,
                       when, with_names)
@@ -31,19 +36,203 @@ def time_button(at: str, on_click) -> QPushButton:
     return b
 
 
+class ContributeDialog(QDialog):
+    """Manual review and opt-in upload dialog for redacted training data items."""
+
+    def __init__(self, note: dict, settings: Optional[Settings] = None, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._note = note
+        self._settings = settings
+        self.upload_result = None
+        self.setWindowTitle("Contribute to training data")
+        self.setMinimumWidth(620)
+        self.setMinimumHeight(520)
+
+        self.items = contribute.build_contribution_items(note, include_audio=False)
+        self.item_rows = []
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(10)
+
+        outer.addWidget(label("Review & edit redacted items before uploading", size=16, bold=True))
+        outer.addWidget(label(
+            "Nothing is uploaded automatically. Check the items you want to share, edit the redacted text "
+            "if anything personal remains, and click 'Upload selected items'. Speaker voiceprints are never included.",
+            "helpText",
+            wrap=True,
+        ))
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        body_box = QVBoxLayout(body)
+        body_box.setContentsMargins(0, 0, 0, 0)
+        body_box.setSpacing(8)
+
+        if not self.items:
+            body_box.addWidget(label("No transcript items are available to contribute for this note.", "helpText"))
+        else:
+            for item in self.items:
+                item_card = Card("surfaceRaised", spacing=6)
+                head = QHBoxLayout()
+                cb = QCheckBox(f"{item['speaker']} · {clock(float(item.get('start') or 0.0))}")
+                cb.setChecked(True)
+                head.addWidget(cb)
+                if item.get("lang"):
+                    head.addWidget(lang_chip(item["lang"]))
+                head.addStretch()
+                item_card.box.addLayout(head)
+
+                editor = QPlainTextEdit(item["text"])
+                editor.setFixedHeight(64)
+                item_card.box.addWidget(editor)
+                body_box.addWidget(item_card)
+                self.item_rows.append((cb, editor, item))
+        body_box.addStretch()
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
+        audio_card = Card("surfaceRaised", spacing=4)
+        self.include_audio_check = QCheckBox("Include audio clips")
+        self.include_audio_check.setChecked(False)
+        self.audio_warning_label = label(
+            "Warning: Audio clips contain the voices of other people in the meeting. Text-only is recommended.",
+            color="#B45309",
+            wrap=True,
+        )
+        audio_card.box.addWidget(self.include_audio_check)
+        audio_card.box.addWidget(self.audio_warning_label)
+        outer.addWidget(audio_card)
+
+        self.status_label = label("", color="#DC2626", wrap=True)
+        self.status_label.setVisible(False)
+        outer.addWidget(self.status_label)
+
+        footer = QHBoxLayout()
+        footer.addStretch()
+        self.cancel_btn = button("Cancel", on_click=self.reject)
+        self.upload_btn = button("Upload selected items", "primaryBtn", on_click=self._on_upload)
+        self.upload_btn.setEnabled(bool(self.item_rows))
+        footer.addWidget(self.cancel_btn)
+        footer.addWidget(self.upload_btn)
+        outer.addLayout(footer)
+
+    def _current_settings(self) -> Settings:
+        return self._settings if self._settings is not None else Settings.load()
+
+    def _build_payload_items(self, include_audio: bool) -> list[dict]:
+        selected = [
+            (cb, editor.toPlainText().strip(), item)
+            for cb, editor, item in self.item_rows
+            if cb.isChecked() and editor.toPlainText().strip()
+        ]
+        if not selected:
+            return []
+
+        if not include_audio:
+            payload = []
+            for _, edited_text, item in selected:
+                clean = {k: v for k, v in item.items() if k != "audio_b64"}
+                clean["text"] = edited_text
+                clean["include_audio"] = False
+                payload.append(clean)
+            return payload
+
+        selected_indices = [item["index"] for _, _, item in selected]
+        rebuilt = contribute.build_contribution_items(
+            self._note,
+            selected_indices=selected_indices,
+            include_audio=True,
+        )
+        by_index = {entry["index"]: entry for entry in rebuilt}
+        payload = []
+        for _, edited_text, orig in selected:
+            entry = dict(by_index.get(orig["index"], orig))
+            entry["id"] = orig["id"]
+            entry["text"] = edited_text
+            entry["include_audio"] = True
+            payload.append(entry)
+        return payload
+
+    def _on_upload(self) -> None:
+        self.status_label.setText("")
+        self.status_label.setVisible(False)
+
+        settings = self._current_settings()
+        if not (settings.contribute_enabled and settings.contribute_consent_confirmed):
+            self.status_label.setText("Enable training data contribution and confirm consent in Settings first.")
+            self.status_label.setVisible(True)
+            return
+
+        repo_id = (settings.contribute_repo_id or "").strip()
+        if not repo_id:
+            self.status_label.setText("Set your private Hugging Face dataset repo ID in Settings first.")
+            self.status_label.setVisible(True)
+            return
+
+        token = contribute.load_contribute_token()
+        if not token:
+            self.status_label.setText("Set your Hugging Face token in Settings first.")
+            self.status_label.setVisible(True)
+            return
+
+        include_audio = bool(self.include_audio_check.isChecked())
+        payload_items = self._build_payload_items(include_audio=include_audio)
+        if not payload_items:
+            self.status_label.setText("Select at least one non-empty item to upload.")
+            self.status_label.setVisible(True)
+            return
+
+        try:
+            result = contribute.upload_contributions(
+                payload_items,
+                repo_id,
+                token,
+                include_audio=include_audio,
+            )
+        except Exception as exc:
+            self.status_label.setText(str(exc) or "Upload failed.")
+            self.status_label.setVisible(True)
+            return
+
+        # Ensure share log records uploaded items even if upload_contributions is mocked.
+        existing_ids = {entry.get("id") for entry in contribute.list_shared_items()}
+        recorded = result.get("items") if isinstance(result, dict) else None
+        if recorded:
+            for rec in recorded:
+                if isinstance(rec, dict) and rec.get("id") not in existing_ids:
+                    contribute.record_shared_item(rec)
+        elif isinstance(result, dict) and result.get("uploaded_count", 0) > 0:
+            for item in payload_items:
+                if item.get("id") not in existing_ids:
+                    contribute.record_shared_item({**item, "repo_id": repo_id})
+
+        self.upload_result = result
+        self.accept()
+
+
+class _NoteBridge(QObject):
+    voice_saved = Signal()
+
+
 class NotePage(QWidget):
     back = Signal()
     rewrite = Signal(int)
     changed = Signal()
 
-    def __init__(self, store):
+    def __init__(self, store, settings: Optional[Settings] = None):
         super().__init__()
         self.store = store
+        self._settings = settings
         self.note_id = None
         self.player = None
         self.tts = SpeechSynthesizer()
         self.read_btn = None
+        self.contribute_btn = None
         self._pending_save_voice = None  # (speaker_key, new_name)
+        self._bridge = _NoteBridge(self)
+        self._bridge.voice_saved.connect(self._on_voice_saved)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -152,9 +341,39 @@ class NotePage(QWidget):
             self.read_btn.setIcon(icons.icon("volume", color=icons.ICON_MUTED, size=15))
             self.read_btn.setToolTip("Read note briefing aloud")
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._update_contribute_button()
+
     def hideEvent(self, event) -> None:
         self._stop_read_aloud()
         super().hideEvent(event)
+
+    def _current_settings(self) -> Settings:
+        return self._settings if self._settings is not None else Settings.load()
+
+    def _update_contribute_button(self) -> None:
+        if getattr(self, "contribute_btn", None) is None:
+            return
+        settings = self._current_settings()
+        allowed = bool(settings.contribute_enabled and settings.contribute_consent_confirmed)
+        self.contribute_btn.setVisible(allowed)
+        self.contribute_btn.setEnabled(allowed)
+
+    def _open_contribute(self) -> None:
+        settings = self._current_settings()
+        if not (settings.contribute_enabled and settings.contribute_consent_confirmed):
+            QMessageBox.information(
+                self,
+                "Training data contribution is off",
+                "Enable 'Training data (opt-in)' and confirm consent in Settings before contributing.",
+            )
+            return
+        note = self.store.get(self.note_id) if self.note_id else None
+        if not note:
+            return
+        dlg = ContributeDialog(note, settings=settings, parent=self)
+        dlg.exec()
 
     # ── Page ───────────────────────────────────────────────────────────────
 
@@ -199,13 +418,17 @@ class NotePage(QWidget):
             self.read_btn = None
         top.addWidget(button("Copy as Markdown", icon="copy", on_click=self._copy), 0, Qt.AlignmentFlag.AlignBottom)
         top.addWidget(button("Export…", icon="download", on_click=self._export), 0, Qt.AlignmentFlag.AlignBottom)
+        self.contribute_btn = button("Contribute…", icon="flag", on_click=self._open_contribute)
+        self.contribute_btn.setToolTip("Review and manually upload redacted items to your private dataset")
+        top.addWidget(self.contribute_btn, 0, Qt.AlignmentFlag.AlignBottom)
+        self._update_contribute_button()
         self.page.addLayout(top)
 
         if note["status"] in ("recording", "transcribing", "writing", "failed"):
             banner = Card("surfaceRaised")
             row = QHBoxLayout()
-            text = {"recording": "Still recording.", "transcribing": "Writing the transcript on this Mac…",
-                    "writing": "Writing the notes on this Mac. The transcript is ready below.",
+            text = {"recording": "Still recording.", "transcribing": "Writing the transcript on this device…",
+                    "writing": "Writing the notes… The transcript is ready below.",
                     "failed": "The notes couldn't be written. The transcript is safe."}[note["status"]]
             row.addWidget(label(text, wrap=True), 1)
             if note["status"] == "failed":
@@ -301,8 +524,14 @@ class NotePage(QWidget):
         section("Numbers and dates said", notes.get("numbers"), number)
         foot = Card("surfaceRaised")
         row = QHBoxLayout()
-        row.addWidget(label(f"Written on this Mac{' by ' + note['notes_model'].replace('.gguf', '') if note.get('notes_model') else ''}. "
-                            "Tap a time to hear that moment and check it.", "helpText", wrap=True), 1)
+        model_name = (note.get("notes_model") or "").strip()
+        is_local = (not model_name) or model_name.endswith(".gguf") or model_name == APPLE_MODEL_NAME
+        display_model = model_name.replace(".gguf", "") if model_name else ""
+        if is_local:
+            origin = f"Written on this device{' by ' + display_model if display_model else ''}."
+        else:
+            origin = f"Written using {display_model}."
+        row.addWidget(label(f"{origin} Tap a time to hear that moment and check it.", "helpText", wrap=True), 1)
         row.addWidget(button("Write the notes again", icon="refresh", on_click=lambda: self.rewrite.emit(self.note_id)))
         foot.box.addLayout(row)
         left.addWidget(foot)
@@ -403,17 +632,30 @@ class NotePage(QWidget):
             self._pending_save_voice = (speaker, cleaned)
         else:
             self._pending_save_voice = None
+        QTimer.singleShot(0, self.refresh)
+        self.changed.emit()
+
+    def _on_voice_saved(self) -> None:
         self.refresh()
         self.changed.emit()
 
     def _save_voice_for_next_time(self, speaker_key: str, name: str) -> None:
         note = self.store.get(self.note_id)
         self._pending_save_voice = None
-        if note and note.get("audio"):
-            emb = extract_speaker_embedding_from_note(Path(note["audio"]), note.get("transcript") or [], speaker_key)
-            if emb is not None:
-                save_team_voiceprint(name, emb, source="corrected")
         self.refresh()
+        if note and note.get("audio"):
+            audio_path = Path(note["audio"])
+            transcript = list(note.get("transcript") or [])
+
+            def _worker():
+                try:
+                    emb = extract_speaker_embedding_from_note(audio_path, transcript, speaker_key)
+                    if emb is not None:
+                        save_team_voiceprint(name, emb, source="corrected")
+                finally:
+                    self._bridge.voice_saved.emit()
+
+            threading.Thread(target=_worker, daemon=True).start()
 
     def _dismiss_save_voice(self) -> None:
         self._pending_save_voice = None

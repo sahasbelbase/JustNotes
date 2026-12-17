@@ -97,6 +97,7 @@ class SpeakerRecognizer:
     def __init__(self, model_path: Optional[str] = None):
         self._lock = threading.Lock()
         self._session: Optional[ort.InferenceSession] = None
+        self._explicit_model_path = model_path is not None
         self._model_path = model_path or self._resolve_model_path()
 
     @staticmethod
@@ -118,7 +119,18 @@ class SpeakerRecognizer:
 
         import httpx
 
-        target = Path(self._model_path)
+        from ..paths import just_talk_models_dir, models_dir
+
+        default_target = models_dir() / "wespeaker" / "voxceleb_CAM++.onnx"
+        if not self._explicit_model_path:
+            target = default_target
+        else:
+            target = Path(self._model_path)
+            try:
+                if target.resolve().is_relative_to(just_talk_models_dir().resolve()):
+                    target = default_target
+            except Exception:
+                pass
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(".part")
         digest = hashlib.sha256()
@@ -138,6 +150,7 @@ class SpeakerRecognizer:
                 partial.unlink(missing_ok=True)
                 return False, "Downloaded voice model failed its integrity check. Please try again."
             os.replace(partial, target)
+            self._model_path = str(target)
             with self._lock:
                 self._session = None
             return True, "Voice model ready."

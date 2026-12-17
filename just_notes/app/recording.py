@@ -38,6 +38,7 @@ class RecordingPage(QWidget):
         self.session_profiles: dict = {}
         self._busy = False
         self._shown = 0
+        self._last_quality_check = 0.0
         self._bridge = _Bridge()
         self._bridge.lines.connect(self._show_lines)
         self._tick = QTimer(self, interval=100)
@@ -60,7 +61,7 @@ class RecordingPage(QWidget):
         lock = QLabel()
         lock.setPixmap(icons.pixmap("lock", color="#10B981", size=15))
         top.addWidget(lock)
-        top.addWidget(label("Heard and written down on this Mac", "helpText"))
+        top.addWidget(label("Heard and written down on this device", "helpText"))
         page.addLayout(top)
 
         page.addWidget(eyebrow("Title"))
@@ -153,7 +154,8 @@ class RecordingPage(QWidget):
         """Shown when New recording is pressed: nothing records until Start."""
         if self.mic is not None:
             return
-        self.title.setText(time.strftime("Meeting %-d %b, %H:%M"))
+        now = time.localtime()
+        self.title.setText(f"Meeting {now.tm_mday} {time.strftime('%b, %H:%M', now)}")
         self._idle()
 
     def _idle(self) -> None:
@@ -239,6 +241,7 @@ class RecordingPage(QWidget):
             return
         self.marks = []
         self._shown = 0
+        self._last_quality_check = 0.0
         self.note_id = self.store.add(self.title.text().strip() or "Meeting", status="recording")
         clear(self.lines)
         self.lines.addStretch()
@@ -284,8 +287,14 @@ class RecordingPage(QWidget):
             return
         if self.mic.seconds() < 2.0:
             return
-        audio = self.mic.audio()
-        recent = audio[-16000 * 4 :]
+        now = time.monotonic()
+        if now - self._last_quality_check < 1.0:
+            return
+        self._last_quality_check = now
+        if hasattr(self.mic, "recent_audio"):
+            recent = self.mic.recent_audio(4.0)
+        else:
+            recent = self.mic.audio()[-16000 * 4 :]
         q = assess_audio_quality(recent)
         if q.status != "ok":
             self.quality_label.setText(q.message)

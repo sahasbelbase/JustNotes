@@ -178,19 +178,28 @@ class NotesWriter:
             if path is None:
                 raise NotesError("No local notes model available")
 
-            if self._model is None or getattr(self._model, "path", None) != path:
+            try:
+                if self._model is None or getattr(self._model, "path", None) != path:
+                    if self._model is not None and hasattr(self._model, "close"):
+                        self._model.close()
+                    self._model = None
+                    if str(path) == APPLE_MODEL_NAME:
+                        self._model = AppleModel()
+                    else:
+                        self._model = NotesModel(path)
+                english = self.english(transcript)
+                mode = "chunked" if str(path) == APPLE_MODEL_NAME else "single"
+                result = self._write_with_model(
+                    self._model, english, transcript, mode, path.name, glossary=glossary, speaker_hints=hints
+                )
+            except Exception:
                 if self._model is not None and hasattr(self._model, "close"):
-                    self._model.close()
+                    try:
+                        self._model.close()
+                    except Exception:
+                        pass
                 self._model = None
-                if str(path) == APPLE_MODEL_NAME:
-                    self._model = AppleModel()
-                else:
-                    self._model = NotesModel(path)
-            english = self.english(transcript)
-            mode = "chunked" if str(path) == APPLE_MODEL_NAME else "single"
-            result = self._write_with_model(
-                self._model, english, transcript, mode, path.name, glossary=glossary, speaker_hints=hints
-            )
+                raise
             self._last_used = time.time()
             return result
 
@@ -277,7 +286,12 @@ def rewrite_notes(store: Store, note_id: int, settings: Settings, writer: NotesW
     """"Write the notes again" (or "Try again" after a failure), from the saved transcript."""
     note = store.get(note_id)
     path = notes_model_path(settings)
-    if note is None or not note["transcript"] or not _has_notes_backend(settings, path):
+    if note is None or not note["transcript"]:
+        return
+    if not _has_notes_backend(settings, path):
+        if note.get("status") == "writing":
+            store.update(note_id, status="failed")
+        progress("No notes model available")
         return
     store.update(note_id, status="writing")
     names = note.get("speakers") or {}
@@ -297,7 +311,7 @@ def write_notes(store: Store, note_id: int, transcript: List[dict], path: Option
             notes, model_name = writer.write(path, transcript)
         store.update(note_id, notes=notes, notes_model=model_name, status="ready")
         progress("Notes ready")
-    except (NotesError, ValueError) as e:
+    except (NotesError, ValueError, OSError, RuntimeError) as e:
         print(f"[Notes] {note_id}: {e}", file=sys.stderr)
         store.update(note_id, status="failed")
         progress("Couldn't write notes")

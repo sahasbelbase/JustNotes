@@ -274,7 +274,8 @@ class ThemeManager:
             text_secondary_solid = "#5F6368"
             text_muted_solid = "#80868B"
 
-        check_icon = (Path(__file__).resolve().parent.parent / "assets" / "check.svg").as_posix()
+        check_path = Path(__file__).resolve().parent / "assets" / "check.svg"
+        check_image_rule = f'image: url("{check_path.as_posix()}");' if check_path.exists() else ""
 
         return f"""
         /* ===== Global Reset ===== */
@@ -703,7 +704,7 @@ class ThemeManager:
         QCheckBox::indicator:checked {{
             background-color: {t.accent};
             border-color: {t.accent};
-            image: url("{check_icon}");
+            {check_image_rule}
         }}
 
         /* ===== Radio Buttons ===== */

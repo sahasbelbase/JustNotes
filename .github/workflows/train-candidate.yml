@@ -1,0 +1,190 @@
+name: Monthly Candidate LoRA Training
+
+on:
+  schedule:
+    - cron: '0 3 1 * *'
+  workflow_dispatch:
+    inputs:
+      min_new_samples:
+        description: 'Minimum new consented & redacted samples required to trigger training'
+        required: false
+        default: '200'
+      force_train:
+        description: 'Force training even if new sample count is below MIN_NEW_SAMPLES'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  MIN_NEW_SAMPLES: ${{ github.event.inputs.min_new_samples || vars.MIN_NEW_SAMPLES || '200' }}
+  HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO || 'SahasBelbase/justnotes-contributions' }}
+  HF_CANDIDATE_REPO: ${{ vars.HF_CANDIDATE_REPO || 'SahasBelbase/justtalk-qwen3-1.7b-candidate' }}
+  HF_CURRENT_MODEL: ${{ vars.HF_CURRENT_MODEL || 'Qwen/Qwen3-1.7B' }}
+  HF_BASE_MODEL: ${{ vars.HF_BASE_MODEL || 'Qwen/Qwen3-1.7B' }}
+
+jobs:
+  check-dataset:
+    name: Check consented & redacted sample threshold
+    runs-on: ubuntu-latest
+    outputs:
+      should_train: ${{ steps.gate.outputs.should_train }}
+      new_samples: ${{ steps.gate.outputs.new_samples }}
+      total_eligible: ${{ steps.gate.outputs.total_eligible }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check private HF dataset sample threshold
+        id: gate
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "${HF_TOKEN}" ]; then
+            echo "HF_TOKEN secret is not set; skipping cleanly."
+            echo "should_train=false" >> "$GITHUB_OUTPUT"
+            echo "new_samples=0" >> "$GITHUB_OUTPUT"
+            echo "total_eligible=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python kaggle/train_lora.py \
+            --check-only \
+            --dataset-repo "${HF_DATASET_REPO}" \
+            --candidate-repo "${HF_CANDIDATE_REPO}" \
+            --min-new-samples "${MIN_NEW_SAMPLES}" | tee gate_summary.json
+
+          if [ "${{ github.event.inputs.force_train }}" = "true" ]; then
+            echo "should_train=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write gate summary
+        run: |
+          {
+            echo "### Candidate Training Gate"
+            echo "- Dataset: \`${HF_DATASET_REPO}\`"
+            echo "- Threshold (\`MIN_NEW_SAMPLES\`): \`${MIN_NEW_SAMPLES}\`"
+            echo "- New consented & redacted samples: \`${{ steps.gate.outputs.new_samples }}\`"
+            echo "- Total eligible samples: \`${{ steps.gate.outputs.total_eligible }}\`"
+            echo "- Trigger training: \`${{ steps.gate.outputs.should_train }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  train-and-eval:
+    name: Train candidate on Kaggle & evaluate on held-out set
+    needs: check-dataset
+    if: needs.check-dataset.outputs.should_train == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Kaggle CLI & evaluation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install kaggle transformers peft accelerate huggingface_hub torch
+
+      - name: Stage Kaggle training kernel
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          if [ -z "${KAGGLE_USERNAME}" ] || [ -z "${KAGGLE_KEY}" ]; then
+            echo "KAGGLE_USERNAME and KAGGLE_KEY secrets are required."
+            exit 1
+          fi
+          mkdir -p /tmp/kaggle-lora-push
+          cp kaggle/train_lora.py /tmp/kaggle-lora-push/train_lora.py
+          python - << 'PY'
+          import json, os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "kaggle")
+          from train_lora import build_lora_kernel_metadata
+
+          meta = build_lora_kernel_metadata(os.environ["KAGGLE_USERNAME"])
+          Path("/tmp/kaggle-lora-push/kernel-metadata.json").write_text(
+              json.dumps(meta, indent=2), encoding="utf-8"
+          )
+
+          # Embed workflow repo config so the standalone Kaggle script picks up the same targets
+          src = Path("/tmp/kaggle-lora-push/train_lora.py").read_text(encoding="utf-8")
+          src = src.replace(
+              'DEFAULT_DATASET_REPO = os.environ.get("JUSTNOTES_HF_DATASET", "SahasBelbase/justnotes-contributions")',
+              f'DEFAULT_DATASET_REPO = os.environ.get("JUSTNOTES_HF_DATASET", {os.environ["HF_DATASET_REPO"]!r})',
+          ).replace(
+              'DEFAULT_CANDIDATE_REPO = os.environ.get("JUSTNOTES_HF_CANDIDATE_REPO", "SahasBelbase/justtalk-qwen3-1.7b-candidate")',
+              f'DEFAULT_CANDIDATE_REPO = os.environ.get("JUSTNOTES_HF_CANDIDATE_REPO", {os.environ["HF_CANDIDATE_REPO"]!r})',
+          ).replace(
+              'DEFAULT_MIN_NEW_SAMPLES = 200',
+              f'DEFAULT_MIN_NEW_SAMPLES = {int(os.environ["MIN_NEW_SAMPLES"])}',
+          )
+          Path("/tmp/kaggle-lora-push/train_lora.py").write_text(src, encoding="utf-8")
+          PY
+
+      - name: Push Kaggle LoRA kernel & wait for completion
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          kaggle kernels push -p /tmp/kaggle-lora-push
+          KERNEL_ID="${KAGGLE_USERNAME}/justnotes-qwen3-lora-train"
+          COMPLETED=false
+          for i in $(seq 1 90); do
+            STATUS_OUT=$(kaggle kernels status "${KERNEL_ID}" || true)
+            echo "[poll ${i}] ${STATUS_OUT}"
+            if echo "${STATUS_OUT}" | grep -qi "COMPLETE"; then
+              COMPLETED=true
+              break
+            fi
+            if echo "${STATUS_OUT}" | grep -qiE "ERROR|CANCEL"; then
+              kaggle kernels output "${KERNEL_ID}" -p kaggle_output || true
+              exit 1
+            fi
+            sleep 60
+          done
+          kaggle kernels output "${KERNEL_ID}" -p kaggle_output || true
+          if [ "${COMPLETED}" != "true" ]; then
+            echo "Kaggle training kernel did not complete within timeout."
+            exit 1
+          fi
+
+      - name: Evaluate candidate vs current model on fixed held-out set
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python scripts/eval_candidate.py \
+            --current "${HF_CURRENT_MODEL}" \
+            --candidate "${HF_CANDIDATE_REPO}" \
+            --base-model "${HF_BASE_MODEL}" \
+            --test-set lab/translate_bench/pairs.jsonl \
+            --out-dir eval_out
+
+      - name: Upload evaluation score report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-eval-report
+          path: |
+            eval_out/eval_report.json
+            eval_out/eval_report.md
+          retention-days: 90
+
+      - name: Append manual approval notice to job summary
+        run: |
+          {
+            echo "## Candidate Evaluation Complete (Manual Approval Required)"
+            echo ""
+            echo "> **Never auto-released:** Review the \`candidate-eval-report\` artifact before promoting or exporting GGUF weights."
+            echo ""
+            cat eval_out/eval_report.md
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -209,6 +209,7 @@ class VoiceEnrollDialog(QDialog):
             self.record_btn.setText("  Re-record")
             self.record_btn.setIcon(icons.icon("mic", size=15))
             raw = self.mic.stop() if self.mic else np.zeros(0, dtype=np.float32)
+            self.mic = None
             self.meter.setValue(0)
 
             phrase = ENROLLMENT_PHRASES[self.step_idx]
@@ -280,7 +281,7 @@ class VoiceEnrollDialog(QDialog):
         self.enrolled.emit(profile)
         self.accept()
 
-    def reject(self) -> None:
+    def _cleanup_media(self) -> None:
         self.timer.stop()
         try:
             import sounddevice as sd
@@ -289,17 +290,15 @@ class VoiceEnrollDialog(QDialog):
             pass
         if self.is_recording and self.mic:
             self.mic.stop()
+        self.is_recording = False
+        self.mic = None
+
+    def reject(self) -> None:
+        self._cleanup_media()
         super().reject()
 
     def closeEvent(self, event) -> None:
-        self.timer.stop()
-        try:
-            import sounddevice as sd
-            sd.stop()
-        except Exception:
-            pass
-        if self.is_recording and self.mic:
-            self.mic.stop()
+        self._cleanup_media()
         super().closeEvent(event)
 
 
@@ -418,10 +417,19 @@ class TeamEnrollDialog(QDialog):
         self.enrolled.emit(tv)
         self.accept()
 
-    def closeEvent(self, event) -> None:
+    def _cleanup_mic(self) -> None:
         self.timer.stop()
         if self.is_recording and self.mic:
             self.mic.stop()
+        self.is_recording = False
+        self.mic = None
+
+    def reject(self) -> None:
+        self._cleanup_mic()
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        self._cleanup_mic()
         super().closeEvent(event)
 
 
@@ -560,8 +568,17 @@ class QuickEnrollDialog(QDialog):
         dur = time.time() - self._start_time
         self.status_lbl.setText(f"Recording {self.name_input.text().strip()}… {dur:.1f}s")
 
-    def closeEvent(self, event) -> None:
+    def _cleanup_mic(self) -> None:
         self.timer.stop()
         if self.is_recording and self.mic:
             self.mic.stop()
+        self.is_recording = False
+        self.mic = None
+
+    def reject(self) -> None:
+        self._cleanup_mic()
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        self._cleanup_mic()
         super().closeEvent(event)

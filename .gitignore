@@ -4,6 +4,9 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 build/
+dist/Just Notes.app/
+dist/*.dmg
+dist/*.zip
 # Recordings, models and results live outside the repo (~/Documents/JustNotes-lab)
 *.wav
 *.gguf

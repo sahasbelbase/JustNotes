@@ -8,6 +8,7 @@ from typing import List, Optional
 
 import numpy as np
 
+from .audio.call_recorder import _recent_from_chunks
 from .audio.source import SAMPLE_RATE, AudioChunk
 
 
@@ -54,7 +55,7 @@ class MicSource:
 
     @property
     def is_mixed_stream(self) -> bool:
-        return self._call is not None and not self._mic.speaker and not getattr(self._call, "speaker", None)
+        return False
 
     def chunks(self) -> List[AudioChunk]:
         with self._lock:
@@ -63,6 +64,10 @@ class MicSource:
     def audio(self) -> np.ndarray:
         with self._lock:
             return np.concatenate([c.samples for c in self._chunks]) if self._chunks else np.zeros(0, np.float32)
+
+    def recent_audio(self, seconds: float = 4.0) -> np.ndarray:
+        """Return at most the last `seconds` of 16 kHz mono audio without concatenating from t=0."""
+        return _recent_from_chunks(self._chunks, self._lock, seconds)
 
     def seconds(self) -> float:
         with self._lock:
@@ -96,7 +101,11 @@ class MicRecorder:
         self._call_seen = 0
         self._combined_chunks: List[AudioChunk] = []
         self._chunk_lock = threading.Lock()
-        self.level_db = -90.0
+
+    @property
+    def level_db(self) -> float:
+        call_db = self._call.level_db if self._call is not None else -90.0
+        return max(self._mic.level_db, call_db)
 
     @property
     def paused(self) -> bool:
@@ -111,8 +120,6 @@ class MicRecorder:
 
     def _callback(self, indata, frames, time_info, status) -> None:
         self._mic._callback(indata, frames, time_info, status)
-        call_db = self._call.level_db if self._call is not None else -90.0
-        self.level_db = max(self._mic.level_db, call_db)
 
     def start(self) -> None:
         self._mic.start()
@@ -121,7 +128,8 @@ class MicRecorder:
                 from .audio.call_recorder import SystemAudioSource
 
                 self._call = SystemAudioSource(speaker=self._call_speaker)
-                self._call.start()
+                if not self._call.start():
+                    self._call = None
             except Exception as e:
                 print(f"[Recorder] Call audio helper error: {e}", file=sys.stderr)
                 self._call = None
@@ -162,6 +170,27 @@ class MicRecorder:
             elif len(call_data) > 0:
                 return call_data
         return mic_data
+
+    def recent_audio(self, seconds: float = 4.0) -> np.ndarray:
+        """Return at most the last `seconds` of 16 kHz mono audio without concatenating from t=0."""
+        mic_data = self._mic.recent_audio(seconds)
+        if self._call is None:
+            return mic_data
+        target = max(0, int(round(seconds * SAMPLE_RATE)))
+        if target == 0:
+            return np.zeros(0, dtype=np.float32)
+        if hasattr(self._call, "recent_audio"):
+            call_data = self._call.recent_audio(seconds)
+        else:
+            call_all = self._call.audio()
+            call_data = call_all[-target:] if len(call_all) > target else call_all
+        if len(call_data) > 0 and len(mic_data) > 0:
+            length = max(len(mic_data), len(call_data))
+            mixed = np.zeros(length, dtype=np.float32)
+            mixed[-len(mic_data) :] += mic_data
+            mixed[-len(call_data) :] += call_data
+            return np.clip(mixed, -1.0, 1.0)
+        return call_data if len(call_data) > 0 else mic_data
 
     def seconds(self) -> float:
         mic_sec = self._mic.seconds()
