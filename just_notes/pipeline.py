@@ -29,7 +29,7 @@ from .text.scoring import has_devanagari
 from .notes.apple_fm import APPLE_MODEL_NAME, AppleModel, is_apple_fm_available
 from .notes.cloud import OpenAINotesModel
 from .notes.numbers import numbers_and_dates
-from .notes.summarize import NotesError, NotesModel, extras, summarize
+from .notes.summarize import CLOUD_SYSTEM, NotesError, NotesModel, extras, summarize
 from .paths import app_data_dir, model_home
 from .settings import NOTES_MODEL_PREFERENCE, Settings, load_cloud_api_key
 from .store import Store
@@ -80,16 +80,22 @@ class NotesWriter:
         self._last_used = 0.0
 
     def _write_with_model(self, model, transcript_for_model: List[dict], original_transcript: List[dict], mode: str, model_label: str) -> tuple:
+        unified = bool(getattr(model, "prefers_unified_notes", False))
+        sys_prompt = CLOUD_SYSTEM if unified else None
         try:
-            data = summarize(model, transcript_for_model, approach=mode).data
+            data = summarize(model, transcript_for_model, approach=mode, system_prompt=sys_prompt).data
         except ValueError as e:  # longer than one call can read: read it in parts
             if "doesn't fit" not in str(e):
                 raise
-            data = summarize(model, transcript_for_model, "chunked").data
-        try:
-            data.update(extras(model, transcript_for_model)[0])
-        except (NotesError, ValueError) as e:  # the core notes are still worth keeping
-            print(f"[Notes] main point and topics: {e}", file=sys.stderr)
+            data = summarize(model, transcript_for_model, "chunked", system_prompt=sys_prompt).data
+        if not unified:
+            try:
+                extra_data = extras(model, transcript_for_model)[0]
+                for k, v in extra_data.items():
+                    if k not in data or not data[k]:
+                        data[k] = v
+            except (NotesError, ValueError) as e:  # the core notes are still worth keeping
+                print(f"[Notes] main point and topics: {e}", file=sys.stderr)
         data["numbers"] = numbers_and_dates(original_transcript)  # from what was said, not from a model
         return data, model_label
 

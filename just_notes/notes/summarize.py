@@ -19,41 +19,82 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
-SHAPE = ('{"summary": "...", "key_points": [{"text": "...", "at": "mm:ss"}], "decisions": [{"text": "...", "at": "mm:ss"}], '
-         '"action_items": [{"who": "...", "what": "...", "when": "...", "at": "mm:ss"}]}')
+SHAPE = ('{"summary": "...", "decisions": [{"text": "...", "at": "mm:ss"}], '
+         '"action_items": [{"who": "...", "what": "...", "when": "...", "at": "mm:ss"}], '
+         '"open_questions": [{"text": "...", "at": "mm:ss"}], '
+         '"key_points": [{"text": "...", "at": "mm:ss"}]}')
+
+FULL_SHAPE = ('{"main_point": "...", "summary": "...", "topics": [{"title": "...", "at": "mm:ss"}], '
+              '"decisions": [{"text": "...", "at": "mm:ss"}], '
+              '"action_items": [{"who": "...", "what": "...", "when": "...", "at": "mm:ss"}], '
+              '"open_questions": [{"text": "...", "at": "mm:ss"}], '
+              '"next_steps": [{"text": "...", "at": "mm:ss"}], '
+              '"key_points": [{"text": "...", "at": "mm:ss"}]}')
+
+_ASR_AND_GROUNDING_RULES = (
+    "- The transcript comes from automatic speech recognition (ASR) of a meeting that mixes Nepali (Devanagari) "
+    "and English, often switching languages mid-sentence.\n"
+    "- ASR may contain speech errors or English words written phonetically in Devanagari (for example, "
+    "\"विस फर फ्लो\" for \"Wispr Flow\" or \"मन्डे\" for \"Monday\"). Fix obvious speech errors from context "
+    "(and any custom glossary provided) without changing the speaker's meaning.\n"
+    "- Write all notes in clear, plain English.\n"
+    "- Use only what was actually said. Keep every negation (\"not\", \"no\", \"छैन\", \"होइन\") intact. "
+    "Never invent facts, decisions, deadlines, or action-item owners.\n"
+)
 
 SYSTEM = (
-    "You write meeting notes from a transcript. Each line is \"[mm:ss] Speaker: words\".\n"
+    "You write accurate, concise English meeting notes from a transcript. Each line is \"[mm:ss] Speaker: words\".\n"
     f"Answer with JSON in exactly this shape:\n{SHAPE}\n"
     "Rules:\n"
-    "- Use only what was said. Never add a name, date, number or fact that is not in the transcript.\n"
-    "- Keep the meaning exactly. Keep every \"not\" and \"no\": if someone said they will not do something, the note says they will not.\n"
-    "- summary: two to four plain sentences on what the meeting was about and where it ended.\n"
-    "- key_points: the main topics and facts, one short sentence each.\n"
-    "- decisions: every point the group agreed on or settled, one sentence each. Leave it empty only if nothing was decided.\n"
-    "- action_items: every task someone agreed to do after the meeting. who: the name or speaker label as said, "
-    "or \"\" if nobody was named. when: the deadline in the speaker's words, such as \"Friday\" or \"next meeting\", "
-    "or \"\" if none was given. Never a transcript time.\n"
+    f"{_ASR_AND_GROUNDING_RULES}"
+    "- summary: two to four plain sentences covering what the meeting was about, main points, and where it ended.\n"
+    "- decisions: every point the group agreed on or settled, one sentence each. Leave it empty ([]) if nothing was decided; never invent decisions.\n"
+    "- action_items: every task someone committed to do after the meeting. who: the owner's name or speaker label as said, "
+    "or \"\" if nobody was named (never guess or invent an owner). what: clear action description. "
+    "when: the deadline in the speaker's words (such as \"Friday\" or \"next meeting\"), or \"\" if none was given "
+    "(never invent a deadline and never put a transcript timestamp here).\n"
+    "- open_questions: unresolved questions, risks, or blockers raised that were not settled by the end. Leave empty ([]) if none.\n"
+    "- key_points: other important facts or topics discussed, one short sentence each.\n"
     "- at: the [mm:ss] time of the line where it was said.\n"
-    "- Write plain sentences in English. No dashes, no semicolons, no filler such as \"overall\" or \"in summary\"."
+    "- Plain sentences in English. No filler such as \"overall\" or \"in summary\"."
+)
+
+CLOUD_SYSTEM = (
+    "You write accurate, concise English meeting notes from a transcript. Each line is \"[mm:ss] Speaker: words\".\n"
+    f"Answer with JSON in exactly this shape:\n{FULL_SHAPE}\n"
+    "Rules:\n"
+    f"{_ASR_AND_GROUNDING_RULES}"
+    "- main_point: one sentence on what the meeting was for and what it settled.\n"
+    "- summary: two to four plain sentences covering what the meeting was about, main points, and where it ended.\n"
+    "- topics: the parts of the meeting in order, like chapters (2-6 word title + starting [mm:ss]).\n"
+    "- decisions: every point the group agreed on or settled, one sentence each. Leave empty ([]) if nothing was decided; never invent decisions.\n"
+    "- action_items: every task someone committed to do after the meeting. who: the owner's name or speaker label as said, "
+    "or \"\" if nobody was named (never guess or invent an owner). what: clear action description. "
+    "when: the deadline in the speaker's words (such as \"Friday\" or \"next meeting\"), or \"\" if none was given.\n"
+    "- open_questions: unresolved questions, risks, or blockers raised that were not settled by the end. Leave empty ([]) if none.\n"
+    "- next_steps: what happens after this meeting or when people meet again, only if stated.\n"
+    "- key_points: other important facts or topics discussed, one short sentence each.\n"
+    "- at: the [mm:ss] time of the line where it was said.\n"
+    "- Plain sentences in English. No filler such as \"overall\" or \"in summary\"."
 )
 
 MERGE = (
     "These are notes from consecutive parts of one meeting, in order. Merge them into the notes for the "
     f"whole meeting, in exactly this shape:\n{SHAPE}\n"
-    "Remove repeats, keep each item's at time, and keep the meaning exactly. Add nothing that is not in the parts. "
+    "Remove repeats, keep each item's at time, and keep the meaning exactly. Never invent decisions or owners. "
     "The summary covers the whole meeting in two to four sentences."
 )
 
-# A second, shorter pass for the rest of the notes page. Kept apart from SYSTEM so the measured
-# notes (lab/notes_bench) stay what they were, and small models aren't asked for everything at once.
+# A second, shorter pass for small local models.
 EXTRAS_SHAPE = ('{"main_point": "...", "topics": [{"title": "...", "at": "mm:ss"}], "open_questions": [{"text": "...", "at": "mm:ss"}], '
                 '"next_steps": [{"text": "...", "at": "mm:ss"}]}')
 
 EXTRAS = (
-    "You read a meeting transcript. Each line is \"[mm:ss] Speaker: words\".\n"
+    "You read a meeting transcript that may mix Nepali and English with occasional speech errors. "
+    "Each line is \"[mm:ss] Speaker: words\".\n"
     f"Answer with JSON in exactly this shape:\n{EXTRAS_SHAPE}\n"
     "Rules:\n"
+    "- Fix obvious speech-recognition errors from context; write plain sentences in English.\n"
     "- main_point: one sentence on what the meeting was for and what it settled.\n"
     "- topics: the parts of the meeting in order, like chapters. Each has a short title of two to six words and the "
     "[mm:ss] where that part starts.\n"
@@ -61,8 +102,7 @@ EXTRAS = (
     "Leave it empty if there were none.\n"
     "- next_steps: what happens after this meeting, and when people meet again, only if someone said so. "
     "Leave it empty if nobody did.\n"
-    "- Use only what was said. Keep the meaning exactly and keep every \"not\".\n"
-    "- Write plain sentences in English. No dashes, no semicolons, no filler."
+    "- Use only what was said. Keep the meaning exactly and keep every \"not\"."
 )
 
 _AT = {"type": "string", "pattern": "^[0-9]{1,3}:[0-5][0-9]$"}
@@ -73,6 +113,7 @@ NOTES_SCHEMA = {
         "summary": {"type": "string"},
         "key_points": {"type": "array", "items": _ITEM, "maxItems": 12},
         "decisions": {"type": "array", "items": _ITEM, "maxItems": 12},
+        "open_questions": {"type": "array", "items": _ITEM, "maxItems": 12},
         "action_items": {
             "type": "array",
             "maxItems": 15,
@@ -290,6 +331,8 @@ def normalize(data: dict, turns: List[dict]) -> dict:
     out = {"summary": " ".join(summary) if isinstance(summary, list) else str(summary or "").strip()}
     for key in ("key_points", "decisions"):
         out[key] = [i for i in (item(x, ["text"]) for x in data.get(key) or []) if i]
+    if "open_questions" in data:
+        out["open_questions"] = [i for i in (item(x, ["text"]) for x in data.get("open_questions") or []) if i]
     actions = []
     for x in data.get("action_items") or []:
         a = item(x, ["what", "who", "when"])
@@ -341,15 +384,28 @@ def extras(model: NotesModel, turns: List[dict], chunk_minutes: float = 20.0) ->
     return joined, total
 
 
-def summarize(model: NotesModel, turns: List[dict], approach: str = "single", chunk_minutes: float = 10.0) -> Notes:
+def summarize(
+    model: NotesModel,
+    turns: List[dict],
+    approach: str = "single",
+    chunk_minutes: float = 10.0,
+    system_prompt: Optional[str] = None,
+) -> Notes:
+    prompt = system_prompt or SYSTEM
     if approach == "single":
-        data, stats, raw = model.notes(SYSTEM, format_transcript(turns))
-        return Notes(normalize(data, turns), stats, [raw])
+        data, stats, raw = model.notes(prompt, format_transcript(turns))
+        out = normalize(data, turns)
+        if system_prompt == CLOUD_SYSTEM or any(k in data for k in ("main_point", "topics", "next_steps")):
+            extra = normalize_extras(data, turns)
+            for k, v in extra.items():
+                if k not in out or not out[k]:
+                    out[k] = v
+        return Notes(out, stats, [raw])
     if approach != "chunked":
         raise ValueError(approach)
     total, raws, parts = CallStats(), [], []
     for part in chunks(turns, chunk_minutes):
-        data, stats, raw = model.notes(SYSTEM, format_transcript(part), max_tokens=900)
+        data, stats, raw = model.notes(prompt, format_transcript(part), max_tokens=900)
         total.add(stats)
         raws.append(raw)
         parts.append({"from": clock(part[0]["start"]), "to": clock(part[-1].get("end", part[-1]["start"])),

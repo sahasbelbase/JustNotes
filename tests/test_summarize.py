@@ -54,3 +54,29 @@ def test_a_time_with_nothing_like_the_note_nearby_is_replaced():
     kept = s.normalize({"summary": "x", "key_points": [{"text": "Ram updates the documentation", "at": "5:10"}],
                         "decisions": [], "action_items": []}, turns)
     assert kept["key_points"][0] == {"text": "Ram updates the documentation", "at": "5:10"}
+
+
+def test_prompts_cover_nepali_english_asr_errors_and_strict_grounding():
+    for prompt in (s.SYSTEM, s.CLOUD_SYSTEM):
+        low = prompt.lower()
+        assert "nepali" in low and "english" in low
+        assert "speech error" in low or "asr" in low
+        assert "never invent" in low
+        assert "open_questions" in prompt
+        assert "decisions" in prompt
+        assert "action_items" in prompt
+
+
+def test_normalize_keeps_open_questions_when_returned():
+    turns = [{"speaker": "A", "start": 10, "text": "Should we upgrade Graph API before launch?"}]
+    n = s.normalize(
+        {
+            "summary": "Discussed Graph API.",
+            "decisions": [],
+            "action_items": [],
+            "open_questions": [{"text": "Should we upgrade Graph API before launch?", "at": "0:10"}],
+            "key_points": [],
+        },
+        turns,
+    )
+    assert n["open_questions"] == [{"text": "Should we upgrade Graph API before launch?", "at": "0:10"}]

@@ -15,6 +15,8 @@ from .summarize import CallStats, NotesError, read_answer
 class OpenAINotesModel:
     """Sends the full transcript in one call to any OpenAI-compatible chat completions endpoint."""
 
+    prefers_unified_notes = True
+
     def __init__(
         self,
         api_key: str,
