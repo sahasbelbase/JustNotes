@@ -34,35 +34,11 @@ uv python install 3.11
 uv sync
 
 if [ "$SKIP_MODELS" -eq 0 ]; then
-    MODELS_OWN="$HOME/Library/Application Support/JustNotes/models"
-    MODELS_JT="$HOME/Library/Application Support/JustTalk/models"
-    mkdir -p "$MODELS_OWN"
-
-    download_if_missing() {
-        local rel="$1"
-        local url="$2"
-        if [ -f "$MODELS_OWN/$rel" ] || [ -f "$MODELS_JT/$rel" ]; then
-            echo "  [ok] $rel"
-            return 0
-        fi
-        echo "  [dl] $rel"
-        mkdir -p "$(dirname "$MODELS_OWN/$rel")"
-        curl -fL --retry 3 -o "$MODELS_OWN/$rel.tmp" "$url"
-        mv "$MODELS_OWN/$rel.tmp" "$MODELS_OWN/$rel"
-    }
-
-    echo "==> Checking required speech & speaker models"
-    KRITI_BASE="https://github.com/sahasbelbase/kriti/releases/download/onnx-v1"
-    for f in encoder.onnx decoder.onnx joint.onnx model_config.json tokens.json punctuation_head.json; do
-        download_if_missing "kriti-onnx-v1/$f" "$KRITI_BASE/$f"
-    done
-    download_if_missing "wespeaker/voxceleb_CAM++.onnx" \
-        "https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus/resolve/main/voxceleb_CAM%2B%2B.onnx"
-
+    echo "==> Downloading and verifying models"
     if [ "$WITH_LOCAL_AI" -eq 1 ]; then
-        echo "==> Checking local Qwen translator (~1.8 GB)"
-        download_if_missing "local-ai/justtalk-qwen3-1.7b-v6.2-Q8_0.gguf" \
-            "https://huggingface.co/SahasBelbase/justtalk-qwen3-gguf/resolve/main/justtalk-qwen3-1.7b-v6.2-Q8_0.gguf"
+        uv run python scripts/download_models.py
+    else
+        uv run python scripts/download_models.py --skip-qwen
     fi
 fi
 

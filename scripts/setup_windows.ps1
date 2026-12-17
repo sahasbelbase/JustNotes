@@ -20,41 +20,16 @@ uv python install 3.11
 uv sync
 
 if (-not $SkipModels) {
-    $ModelsOwn = Join-Path $env:APPDATA "JustNotes\models"
-    $ModelsJT = Join-Path $env:APPDATA "JustTalk\models"
-    New-Item -ItemType Directory -Force -Path $ModelsOwn | Out-Null
-
-    function Download-IfMissing {
-        param([string]$RelPath, [string]$Url)
-        $OwnPath = Join-Path $ModelsOwn $RelPath
-        $JTPath = Join-Path $ModelsJT $RelPath
-        if ((Test-Path $OwnPath) -or (Test-Path $JTPath)) {
-            Write-Host "  [ok] $RelPath"
-            return
-        }
-        Write-Host "  [dl] $RelPath"
-        $Parent = Split-Path -Parent $OwnPath
-        New-Item -ItemType Directory -Force -Path $Parent | Out-Null
-        $Tmp = "$OwnPath.tmp"
-        Invoke-WebRequest -Uri $Url -OutFile $Tmp -UseBasicParsing
-        Move-Item -Force $Tmp $OwnPath
-    }
-
-    Write-Host "==> Checking required speech & speaker models"
-    $KritiBase = "https://github.com/sahasbelbase/kriti/releases/download/onnx-v1"
-    foreach ($f in @("encoder.onnx", "decoder.onnx", "joint.onnx", "model_config.json", "tokens.json", "punctuation_head.json")) {
-        Download-IfMissing "kriti-onnx-v1\$f" "$KritiBase/$f"
-    }
-    Download-IfMissing "wespeaker\voxceleb_CAM++.onnx" "https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus/resolve/main/voxceleb_CAM%2B%2B.onnx"
-
+    Write-Host "==> Downloading and verifying models"
     if ($WithLocalAI) {
-        Write-Host "==> Checking local Qwen translator (~1.8 GB) and llama-cpp-python"
-        Download-IfMissing "local-ai\justtalk-qwen3-1.7b-v6.2-Q8_0.gguf" "https://huggingface.co/SahasBelbase/justtalk-qwen3-gguf/resolve/main/justtalk-qwen3-1.7b-v6.2-Q8_0.gguf"
+        uv run python scripts/download_models.py --with-whisper
         try {
             uv pip install llama-cpp-python
         } catch {
             Write-Warning "Could not install llama-cpp-python automatically. You can still use Cloud LLM in Settings."
         }
+    } else {
+        uv run python scripts/download_models.py --skip-qwen --with-whisper
     }
 }
 
