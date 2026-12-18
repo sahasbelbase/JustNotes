@@ -1,4 +1,110 @@
-# Handoff (2026-10-20, 21:05)
+# Handoff (2026-12-18, Windows PC)
+
+Paste the prompt at the end of this section into a new AI chat (Claude Code, opened in this repo:
+`C:\Users\sahas.belbase\source\repos\justnotes`). The October Mac handoff is kept below it for the benchmark
+history. The plan for the Belbase model is in [docs/BELBASE.md](docs/BELBASE.md).
+
+## Where things stand
+
+Just Notes now runs end to end on Windows: record, transcript, speaker labels, name the speakers, notes. Measured
+on scripted meetings (lab/simulate), never on guesses.
+
+Commits on `main` (pushed as Sahas <belbase.sahas@gmail.com>, GitHub `sahasbelbase/JustNotes`):
+- `0c537f1` simulated meetings, Nepali/English accuracy fixes, Windows read aloud and polish
+- `f8fcc6a` Windows notes engine (any-CPU llama.cpp), end-to-end notes check
+
+### Measured results (room audio, the app's default "Nepali and English" setting)
+
+| Meeting | Transcript error | Speaker time right | Notes (read against the script) |
+|---|---|---|---|
+| English | 5% WER (2% CER) | 96% | 3/4 decisions, 4/5 action items, nothing invented |
+| Mixed Nepali + English | 33% WER (25% CER) | 99% | all decisions and actions, 2 wrong details from garbled words |
+| Nepali | 16% WER (8% CER) | 98% | all decisions and actions, "three laptops" (said two) |
+
+Before today's fixes the Nepali room meeting was 83% CER (Whisper looping "Please, please, ...") and Nepali clean
+audio 20% CER. Every wrong detail in the notes traces back to garbled Nepali in the transcript, not to the notes
+model. Notes take about 4.5 minutes for a 2 minute meeting on this laptop's CPU (Qwen3.5-9B Q4).
+
+### What changed in the app (all covered by tests, 239 pass)
+- Whisper output that loops or is faster than anyone speaks is not used; Whisper output is capped per stretch.
+- Kriti gets a faint comfort noise under unnaturally clean audio (calls, noise-suppressed mics).
+- English words inside Nepali sentences come from Whisper where it heard a confident, common English word at the
+  same moment that sounds like Kriti's word (`merge_english_words` in `just_notes/stt/mixed.py`).
+- Kriti and Whisper run at the same time per stretch. The custom glossary goes to Whisper as hotwords (not measured).
+- Windows: read aloud (Qt speech), "Transcript ready" instead of "failed" without a notes model, "this computer"
+  instead of "this Mac", `packaging/launch.py` runs from source, any-CPU notes engine
+  (`just_notes/ai/llama_backends.py`).
+
+### Tried and rejected (measured, do not redo)
+- Packing several stretches into one Whisper window: 2.3x faster but Nepali CER 7.4% -> 14.0% and English room
+  WER 4.2% -> 8.4%. Removed.
+- First version of the English-word merge without an English word list: Nepali CER 9% -> 36% (Whisper writes
+  Nepali as English-looking words: दिन्छु -> "Dintu"). Fixed with Whisper's vocabulary and confidence limits.
+- More Whisper threads: 2.74 -> 2.48 s per stretch, not worth it. Whisper's encoder costs about 2 s per call
+  whatever the length (fixed 30 s window); it is about 90% of transcription time.
+
+## This Windows PC
+- Intel Core 7 150U (AVX2, no AVX-512), 16 GB RAM (often only 2 GB free: a 9B notes model is tight).
+- `uv` in `~/.local/bin`. Python 3.11 venv in `.venv`. Run tests: `QT_QPA_PLATFORM=offscreen uv run pytest -q`.
+- Models: Kriti and Whisper small.en are read from Just Talk's folder (`%APPDATA%\JustTalk\models`); CAM++ and the
+  notes model `Qwen3.5-9B-Q4_K_M.gguf` (Apache 2.0, unsloth, SHA-256 checked) in `%APPDATA%\JustNotes\models`.
+  The 1.8 GB Nepali translator is not installed (Sahas's choice); notes read Nepali directly and were complete.
+- `llama-cpp-python 0.3.38` was built here for any x86 CPU (command in CLAUDE.md troubleshooting). It is not in
+  `pyproject.toml` for Windows yet, so `uv sync` will not bring it back.
+- Repo-local git config: user Sahas <belbase.sahas@gmail.com>, GitHub account `sahasbelbase` (the machine's global
+  identity is the work account: never use it here).
+- Tokens (never print, never put in a repo): Kaggle `~/.kaggle/access_token` (token "justnotes-windows-pc"),
+  Hugging Face `~/.cache/huggingface/token` (read token "belbase-kaggle"). Kaggle CLI:
+  `uvx --from "kaggle>=1.8" --with six kaggle ...`
+- Simulated meeting audio and results: `~/Documents/JustNotes-lab/sim/` (report.md, notes_report.md).
+
+## Running on Kaggle when this was written (free T4 x2 GPU, private notebooks)
+1. `sahasbelbase/justnotes-stt-data-check` (kaggle/stt_data_check.py): would FLEURS, SLR54 or SLR43 improve Kriti
+   on numbers and English words? Rules fixed before results (in the script). If no set passes: no Nepali training.
+2. `sahasbelbase/belbase-surgery` (kaggle/belbase_surgery.py): builds Belbase-init and checks it matches Kriti on
+   150 held-out FLEURS clips. It may fail on fork-only config keys in AI4Bharat's checkpoint: read the error step
+   in belbase_surgery.json, fix, push a new version.
+
+Check and download:
+```bash
+uvx --from "kaggle>=1.8" --with six kaggle kernels status sahasbelbase/belbase-surgery
+uvx --from "kaggle>=1.8" --with six kaggle kernels output sahasbelbase/belbase-surgery -p <folder>
+```
+Private Kaggle dataset `sahasbelbase/belbase-base-indicconformer-ne` holds AI4Bharat's checkpoint (MIT).
+
+## Open problems, in order of value
+1. **Garbled English inside Nepali and some numbers** (client -> खबयन, एक लाख बीस हजार -> १०२०००). This is what the
+   Belbase model is for. See docs/BELBASE.md.
+2. **Windows installer has no notes engine.** Ship the any-CPU llama-cpp build with the per-CPU DLLs next to the
+   app (PyInstaller spec), and add it to the Windows dependencies.
+3. **Notes speed on laptops** (4.5 min for 2 min of meeting). Try: skip the second "main point and topics" call,
+   or Qwen3.5-4B (faster, but real errors in the October benchmark). Measure with lab/simulate/notes_check.py.
+4. **Live speed has no headroom** (about 0.9 on 12 cores). Belbase would remove Whisper, the main cost.
+5. **Training data with consent.** The app's contribution feature (redaction, private HF dataset, no voiceprints)
+   exists. For calls: per-meeting opt-in, off by default, consent reminder, review before upload.
+
+## Sahas's rules (in addition to the October rules below)
+- Commits and pushes for Just Notes only as Sahas <belbase.sahas@gmail.com> / GitHub sahasbelbase. No AI
+  attribution. Ask before pushing unless he asked.
+- All training on Kaggle's free GPU (T4 x2), never on the laptop. Nothing heavy on the laptop at all.
+- Train only when data is shown to make a difference (rules fixed before seeing results), and only with data whose
+  license allows a paid product (CC0, CC BY, CC BY-SA, MIT, Apache). The edge-tts voices in lab/simulate are for
+  testing only, never for training.
+- Everything in the product must be free to use and allowed in a paid service. OmniVoice (CC-BY-NC) stays out.
+- Decide what is best and say why with numbers; ask only when a business choice is genuinely his.
+
+## Prompt for the new chat (2026-12-18)
+
+Read HANDOFF.md (the 2026-12-18 section) and docs/BELBASE.md in this repo and follow the rules in them. First check
+the two Kaggle notebooks (sahasbelbase/justnotes-stt-data-check and sahasbelbase/belbase-surgery): download their
+output and show me the data check decision per dataset and the surgery parity result (Belbase-init vs Kriti CER).
+If the surgery failed, fix it from the error in belbase_surgery.json and push a new version. If parity passed,
+continue with Belbase stage 2 in docs/BELBASE.md (data preparation on Kaggle), showing me results after each stage.
+Never train on this laptop, never print tokens, commit only as Sahas <belbase.sahas@gmail.com>.
+
+---
+
+# Earlier handoff (2026-10-20, 21:05, Mac)
 
 Paste the prompt at the bottom into a new AI chat (Claude Code opened in ~/Documents/Projects).
 
