@@ -153,3 +153,17 @@ def test_a_kept_not_is_not_retried(tmp_path):
     llm = _FakeLlm("Send it now, not later.")  # cleanup is never checked for "not"
     _model_with(tmp_path, llm).run("cleanup", "send it now not later")
     assert len(llm.calls) == 1
+
+
+def test_cpu_backends_load_only_where_per_cpu_libraries_exist(tmp_path):
+    """The any-CPU Windows build keeps llama.cpp's CPU code in ggml-cpu-*.dll files and loads none by itself."""
+    from just_notes.ai.llama_backends import variant_dirs
+
+    lib = tmp_path / "llama_cpp" / "lib"
+    lib.mkdir(parents=True)
+    (lib / "ggml.dll").write_bytes(b"")
+    assert variant_dirs(lib) == []  # built-in CPU code (macOS wheels): nothing to load
+    pip_bin = tmp_path / "bin"
+    pip_bin.mkdir()
+    (pip_bin / "ggml-cpu-haswell.dll").write_bytes(b"")
+    assert variant_dirs(lib) == [pip_bin]  # where pip puts them

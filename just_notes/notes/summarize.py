@@ -253,6 +253,9 @@ class NotesModel:
         from jinja2.sandbox import ImmutableSandboxedEnvironment
         from llama_cpp import Llama, LlamaGrammar
 
+        from ..ai.llama_backends import load_cpu_backends
+
+        load_cpu_backends()
         started = time.time()
         self.path = Path(path)
         # The attention cache in 8 bits: half the memory, so an hour of meeting fits in one call

@@ -150,6 +150,14 @@ uv run python scripts/test_meeting.py 1 --cloud --glossary "Wispr Flow, Graph AP
   - Windows: Ensure a default recording device is enabled in Sound Settings and Microsoft Visual C++ Redistributable is installed.
 - **`llama-cpp-python` fails to install or load on Windows:**
   `llama-cpp-python` is optional on Windows (needed only for local `.gguf` models). Install a prebuilt CPU/CUDA wheel (`uv pip install llama-cpp-python`) or enable Cloud LLM in Settings.
+- **Notes fail on Windows with `Windows Error 0xc000001d` (illegal instruction), or "no backends are loaded":**
+  The ready-made Windows `llama-cpp-python` wheel assumes AVX-512, which most laptops lack. Build it for any x86 CPU
+  (needs Visual Studio C++ Build Tools; about 11 minutes):
+  ```powershell
+  $env:CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON"
+  uv pip install --python .venv "llama-cpp-python==0.3.38" --no-binary llama-cpp-python --reinstall-package llama-cpp-python --no-cache
+  ```
+  `just_notes/ai/llama_backends.py` then loads the right per-CPU library (`site-packages/bin/ggml-cpu-*.dll`).
 - **Cloud LLM fails with HTTP 401/404 or timeout:**
   Verify `API base URL` (should end in `/v1`, e.g. `https://api.openai.com/v1`), `Model name`, and `API key` in **Settings → Note writing**. Just Notes automatically falls back to local Qwen + on-device notes if a local model is installed.
 - **PySide6 / Qt fails to start on headless CI/Linux:**

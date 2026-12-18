@@ -11,6 +11,9 @@ uv run --with edge-tts python lab/simulate/make_audio.py
 # 2. Run them through the app and score (offline)
 uv run python lab/simulate/run.py                 # app default setting: "Nepali and English"
 uv run python lab/simulate/run.py --lang meeting  # each meeting in its own language setting
+
+# 3. Notes from those transcripts, checked against each script's decisions and action items (needs a notes model)
+uv run python lab/simulate/notes_check.py --variant room
 ```
 
 Output goes to `~/Documents/JustNotes-lab/sim/`: per meeting a `clean.wav` and a `room.wav` (background noise and a

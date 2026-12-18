@@ -247,6 +247,9 @@ class LocalModel:
             try:
                 from llama_cpp import Llama
 
+                from .llama_backends import load_cpu_backends
+
+                load_cpu_backends()
                 self._llm = Llama(
                     model_path=str(model_path(self.models_dir)),
                     n_gpu_layers=-1 if self.gpu else 0,
