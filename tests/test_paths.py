@@ -1,12 +1,21 @@
 """Models come from Just Notes' own folder first, then Just Talk's (read only)."""
 
+import sys
+
 from just_notes import paths
 
 
 def test_own_models_win_then_just_talks_then_own_folder_for_downloads(tmp_path):
     own, jt = paths.models_dir(), paths.just_talk_models_dir()
-    assert own == tmp_path / "Library" / "Application Support" / "JustNotes" / "models"
-    assert jt == tmp_path / "Library" / "Application Support" / "JustTalk" / "models"
+    if sys.platform == "darwin":
+        assert own == tmp_path / "Library" / "Application Support" / "JustNotes" / "models"
+        assert jt == tmp_path / "Library" / "Application Support" / "JustTalk" / "models"
+    elif sys.platform == "win32":
+        assert own == tmp_path / "AppData" / "JustNotes" / "models"
+        assert jt == tmp_path / "AppData" / "JustTalk" / "models"
+    else:
+        assert own == tmp_path / ".local" / "share" / "JustNotes" / "models"
+        assert jt == tmp_path / ".local" / "share" / "JustTalk" / "models"
 
     assert paths.model_home("kriti-onnx-v1") == own  # nowhere yet: it would be downloaded here
     (jt / "kriti-onnx-v1").mkdir(parents=True)

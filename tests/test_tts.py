@@ -111,7 +111,7 @@ def test_voice_cloner_helpers():
     assert isinstance(is_cloner_available(), bool)
 
 
-def test_voice_page_tts_playground():
+def test_voice_page_tts_playground(monkeypatch):
     import sys
     from PySide6.QtWidgets import QApplication
     from just_notes.app.window import VoicePage
@@ -119,6 +119,8 @@ def test_voice_page_tts_playground():
     app = QApplication.instance() or QApplication(sys.argv)
     vp = VoicePage()
     vp.refresh()
+    monkeypatch.setattr(vp.tts, "speak", lambda text, **kwargs: True)
+    monkeypatch.setattr(vp.tts, "stop", lambda: None)
 
     assert hasattr(vp, "tts_input")
     assert hasattr(vp, "engine_selector")
@@ -224,6 +226,7 @@ def test_kaggle_controller_helpers(monkeypatch):
     import subprocess
     from just_notes.audio.kaggle_controller import check_server_status, get_kaggle_token, poll_channel_for_url
 
+    monkeypatch.setenv("KAGGLE_API_TOKEN", "dummy-ci-token")
     token = get_kaggle_token()
     assert token is not None and len(token) > 0
 

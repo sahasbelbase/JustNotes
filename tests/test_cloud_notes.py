@@ -1,6 +1,7 @@
 """Tests for Cloud LLM (OpenAI-compatible) notes, owner-only API key storage, and local Qwen fallback."""
 
 import json
+import os
 import stat
 from unittest.mock import patch
 
@@ -18,8 +19,9 @@ def test_api_key_stored_with_owner_only_permissions(tmp_path):
     key_file = tmp_path / "cloud_api_key"
     save_cloud_api_key("sk-test-secret-123", path=key_file)
     assert load_cloud_api_key(path=key_file) == "sk-test-secret-123"
-    mode = stat.S_IMODE(key_file.stat().st_mode)
-    assert mode == 0o600
+    if os.name == "posix":
+        mode = stat.S_IMODE(key_file.stat().st_mode)
+        assert mode == 0o600
 
     save_cloud_api_key("", path=key_file)
     assert not key_file.exists()
