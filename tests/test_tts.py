@@ -227,6 +227,7 @@ def test_kaggle_controller_helpers(monkeypatch):
     from just_notes.audio.kaggle_controller import check_server_status, get_kaggle_token, poll_channel_for_url
 
     monkeypatch.setenv("KAGGLE_API_TOKEN", "dummy-ci-token")
+    monkeypatch.setattr("just_notes.audio.kaggle_controller.find_kaggle_cli", lambda: "kaggle")
     token = get_kaggle_token()
     assert token is not None and len(token) > 0
 
