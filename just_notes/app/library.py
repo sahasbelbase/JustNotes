@@ -10,7 +10,7 @@ from .widgets import (deadline, Card, Clickable, Segmented, button, clear, clock
                       with_names)
 
 STATUS_TEXT = {"recording": "Recording", "transcribing": "Writing the transcript", "writing": "Writing notes",
-               "failed": "Notes couldn't be written"}
+               "failed": "Notes couldn't be written", "needs_model": "Transcript ready · notes need setting up"}
 
 
 class LibraryPage(QWidget):
@@ -82,7 +82,7 @@ class LibraryPage(QWidget):
         row.addWidget(lock, 0, Qt.AlignmentFlag.AlignTop)
         text = QVBoxLayout()
         text.addWidget(label("Private by default", bold=True))
-        text.addWidget(label("Audio, transcripts and notes stay on this Mac. Nothing is sent anywhere.", "helpText", wrap=True))
+        text.addWidget(label("Audio, transcripts and notes stay on this computer. Nothing is sent anywhere.", "helpText", wrap=True))
         link = button("Privacy settings", "linkBtn", on_click=self.privacy.emit)
         text.addWidget(link, 0, Qt.AlignmentFlag.AlignLeft)
         row.addLayout(text, 1)

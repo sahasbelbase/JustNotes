@@ -164,7 +164,8 @@ class KritiOnnx:
         })
         return g, h, c
 
-    def greedy_ids(self, encoded: np.ndarray) -> list[int]:
+    def greedy_ids(self, encoded: np.ndarray, frames: Optional[list] = None) -> list[int]:
+        """Token ids; `frames`, if given, gets the encoder frame each token was emitted at."""
         h = np.zeros((self.state_layers, 1, self.state_hidden), dtype=np.float32)
         c = np.zeros_like(h)
         g, h, c = self._predict(self.blank, h, c)  # blank doubles as SOS (blank_as_pad)
@@ -177,6 +178,8 @@ class KritiOnnx:
                 if k == self.blank:
                     break
                 hyp.append(k)
+                if frames is not None:
+                    frames.append(t)
                 g, h, c = self._predict(k, h, c)
         return hyp
 
@@ -205,6 +208,25 @@ class KritiOnnx:
         encoded = self.encode(feats)
         text = self.detokenize(self.greedy_ids(encoded))
         return self.restore_danda(text, encoded) if danda else text
+
+    def transcribe_timed(self, audio: np.ndarray, danda: bool = True) -> tuple:
+        """(text, [(word, start_sec, end_sec)]): the same text as transcribe(), plus when each word was said."""
+        encoded = self.encode(self.features(audio))
+        frames: list = []
+        ids = self.greedy_ids(encoded, frames)
+        text = self.detokenize(ids)
+        if danda:
+            text = self.restore_danda(text, encoded)
+        sec = len(audio) / 16000 / max(1, encoded.shape[1])
+        words: list = []
+        for i, f in zip(ids, frames):
+            tok = self.tokens[i] if 0 <= i < len(self.tokens) else ""
+            if tok.startswith("▁") or not words:
+                words.append([tok.replace("▁", ""), f, f])
+            else:
+                words[-1][0] += tok
+                words[-1][2] = f
+        return text, [(w, s * sec, (e + 1) * sec) for w, s, e in words if w.strip()]
 
     def transcribe(self, audio: np.ndarray, danda: bool = True) -> str:
         """audio: 1-D float32, 16 kHz mono."""

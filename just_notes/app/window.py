@@ -69,7 +69,7 @@ class Engines:
         if not self.ready:
             return "The speech engines are still getting ready. Try again in a few seconds."
         if language in ("mixed", "ne") and self.kriti is None:
-            return "Kriti, the Nepali speech engine, isn't on this Mac."
+            return "Kriti, the Nepali speech engine, isn't on this computer."
         if language == "en" and self.english is None:
             return "No English speech engine is available."
         return None
@@ -233,7 +233,7 @@ class VoicePage(QWidget):
 
         self.box.addWidget(label("My voice", size=20, bold=True))
         self.box.addWidget(
-            label("A voice profile made and kept on this Mac. Teaches Just Notes to recognize when you speak "
+            label("A voice profile made and kept on this computer. Teaches Just Notes to recognize when you speak "
                   "in meetings, tag action items automatically, and synthesize natural speech.", "helpText", wrap=True)
         )
 
@@ -340,7 +340,7 @@ class VoicePage(QWidget):
         tts_card.box.addLayout(tts_header)
 
         tts_card.box.addWidget(
-            label("Type or paste any text in Nepali, English, or mixed speech to hear it spoken on this Mac.", "helpText", wrap=True)
+            label("Type or paste any text in Nepali, English, or mixed speech to hear it spoken on this computer.", "helpText", wrap=True)
         )
 
         self.tts_input = QPlainTextEdit()
@@ -399,7 +399,7 @@ class VoicePage(QWidget):
 
         cloner_box.addWidget(
             label("Runs OmniVoice zero-shot voice cloning on a free Kaggle GPU. Just Notes manages launching, "
-                  "connecting, and API requests automatically with 0 MB disk space used on this Mac.",
+                  "connecting, and API requests automatically with 0 MB disk space used on this computer.",
                   "helpText", wrap=True)
         )
 
@@ -508,7 +508,7 @@ class VoicePage(QWidget):
         info = Card("surfaceRaised")
         info.box.addWidget(label("How Just Notes uses your voice", size=14, bold=True))
         info.box.addWidget(label("● <b>Automatic speaker diarization:</b> In multi-speaker meetings, your speech is automatically matched to your profile and tagged as 'Me'.", wrap=True))
-        info.box.addWidget(label("● <b>100% private on this Mac:</b> CAM++ 512-dimensional voice embeddings are computed locally. No biometric voice data is ever transmitted anywhere.", wrap=True))
+        info.box.addWidget(label("● <b>100% private on this computer:</b> CAM++ 512-dimensional voice embeddings are computed locally. No biometric voice data is ever transmitted anywhere.", wrap=True))
         info.box.addWidget(label("● <b>Shared with Just Talk:</b> Profile is stored in application support and works seamlessly across both Just Notes and Just Talk.", wrap=True))
         self.box.addWidget(info)
 

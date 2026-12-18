@@ -219,7 +219,7 @@ def generate_remote(
                 break
 
     if not ref_path or not ref_path.exists():
-        return SynthesisResult(None, "Could not find reference voice take on this Mac.", {})
+        return SynthesisResult(None, "Could not find reference voice take on this computer.", {})
 
     # Check local cache first for instant playback
     import hashlib

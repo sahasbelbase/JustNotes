@@ -1,0 +1,43 @@
+{
+ "id": "mixed-sprint-review",
+ "title": "Sprint review",
+ "language": "mixed",
+ "speakers": {
+  "Prakash": {"voice": "ne-NP-SagarNeural"},
+  "Sunita": {"voice": "ne-NP-HemkalaNeural"},
+  "Rohan": {"voice": "en-IN-PrabhatNeural"}
+ },
+ "turns": [
+  {"speaker": "Prakash", "text": "ठीक छ, सुरु गरौं। आजको sprint review मा हामी तीन वटा कुरा हेर्छौं।"},
+  {"speaker": "Sunita", "text": "पहिले म dashboard को update दिन्छु। नयाँ charts तयार भइसके, तर loading अझै अलि slow छ।"},
+  {"speaker": "Rohan", "text": "How slow are we talking about? On my machine it took almost five seconds to load."},
+  {"speaker": "Sunita", "text": "हो, करिब पाँच seconds लाग्छ। Database query optimize गर्नुपर्छ।"},
+  {"speaker": "Prakash", "text": "त्यो काम कसले गर्ने? Rohan, तपाईंलाई database राम्रोसँग थाहा छ।"},
+  {"speaker": "Rohan", "text": "Sure, I can take it. I'll add an index and check the query plan. Give me until Friday."},
+  {"speaker": "Prakash", "text": "ठीक छ, Friday सम्म। अनि दोस्रो कुरा, client ले Nepali language support माग्नुभएको छ।"},
+  {"speaker": "Sunita", "text": "त्यो ठूलो काम हो। सबै screens को text translate गर्नुपर्छ। कम्तीमा दुई हप्ता लाग्छ।"},
+  {"speaker": "Rohan", "text": "Can we do it in phases? Maybe the login and the home screen first, and the rest later."},
+  {"speaker": "Prakash", "text": "राम्रो idea हो। पहिलो phase मा login र home screen मात्र गरौं।"},
+  {"speaker": "Sunita", "text": "हुन्छ, म translation को list बनाउँछु र आइतबार सम्म share गर्छु।"},
+  {"speaker": "Prakash", "text": "तेस्रो कुरा, अर्को sprint को demo कहिले गर्ने?"},
+  {"speaker": "Rohan", "text": "I think the end of next week is fine, maybe Thursday afternoon."},
+  {"speaker": "Prakash", "text": "ठीक छ, demo बिहीबार दिउँसो तीन बजे गरौं। म client लाई meeting invite पठाउँछु।"},
+  {"speaker": "Sunita", "text": "अनि testing को लागि एक जना QA चाहिन्छ। अहिले कोही free छैन।"},
+  {"speaker": "Prakash", "text": "म HR सँग कुरा गर्छु। यो हप्ता भित्र जवाफ दिन्छु।"},
+  {"speaker": "Rohan", "text": "Great. Then I think we are done for today."},
+  {"speaker": "Prakash", "text": "हो, धन्यवाद सबैलाई। अर्को हप्ता भेटौं।"}
+ ],
+ "expected": {
+  "decisions": [
+   "Nepali language support is done in phases: login and home screen first",
+   "The next sprint demo is on Thursday at 3 pm"
+  ],
+  "action_items": [
+   {"owner": "Rohan", "task": "Optimize the dashboard database query (add an index, check the query plan)", "deadline": "Friday"},
+   {"owner": "Sunita", "task": "Make the list of text to translate and share it", "deadline": "Sunday"},
+   {"owner": "Prakash", "task": "Send the client the demo meeting invite", "deadline": ""},
+   {"owner": "Prakash", "task": "Talk to HR about a QA tester", "deadline": "this week"}
+  ],
+  "facts": ["The dashboard takes about five seconds to load"]
+ }
+}

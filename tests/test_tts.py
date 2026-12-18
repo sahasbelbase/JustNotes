@@ -257,3 +257,52 @@ def test_kaggle_controller_helpers(monkeypatch):
 
 
 
+
+
+def test_qt_speech_backend_with_mock_engine():
+    """Windows / Linux read aloud: Qt's speech (silent "mock" engine here) speaks, reports finish once, stops."""
+    import time
+
+    import pytest
+    from PySide6.QtWidgets import QApplication
+
+    from just_notes.audio import tts
+
+    if tts.AVSpeechSynthesizer is not None:
+        pytest.skip("macOS uses AVSpeechSynthesizer")
+    app = QApplication.instance() or QApplication([])
+    synth = SpeechSynthesizer(qt_engine="mock")
+    if synth._qt is None:
+        pytest.skip("Qt speech not available")
+    assert synth.is_available is True
+    assert synth.speak("") is False
+
+    def wait(cond, sec=10.0):
+        end = time.time() + sec
+        while time.time() < end and not cond():
+            app.processEvents()
+            time.sleep(0.01)
+        return cond()
+
+    finished = []
+    assert synth.speak("Summary. The team agreed to release on Friday.", lang="ne", on_finish=lambda: finished.append(1))
+    assert wait(lambda: finished), "finish callback never came"
+    assert finished == [1]
+    assert synth.is_speaking() is False
+
+    # stop() while speaking calls back exactly once, and the engine's own Ready doesn't add a second call
+    stopped = []
+    synth.speak("A much longer briefing " * 40, on_finish=lambda: stopped.append(1))
+    assert wait(synth.is_speaking)
+    synth.stop()
+    wait(lambda: False, 0.3)
+    assert stopped == [1]
+    assert synth.is_speaking() is False
+
+
+def test_english_notes_use_english_voice_even_for_nepali_meeting(monkeypatch):
+    """Notes are English; a Nepali meeting's 'ne' language must not pick a Nepali/Hindi voice for them."""
+    from just_notes.audio import tts
+
+    assert tts.detect_language("Decisions: release on Friday.") == "en"
+    assert tts.detect_language("निर्णय: शुक्रबार release") == "mixed"

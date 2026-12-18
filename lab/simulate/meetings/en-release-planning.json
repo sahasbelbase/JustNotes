@@ -1,0 +1,47 @@
+{
+ "id": "en-release-planning",
+ "title": "Release planning",
+ "language": "en",
+ "speakers": {
+  "Anita": {"voice": "en-IN-NeerjaNeural"},
+  "Bikash": {"voice": "en-IN-PrabhatNeural"},
+  "Sarah": {"voice": "en-GB-HollieNeural"},
+  "David": {"voice": "en-US-GuyNeural"}
+ },
+ "turns": [
+  {"speaker": "Anita", "text": "Good morning everyone. Let's start. Today we need to agree on the date for the next release and decide what goes into it."},
+  {"speaker": "Bikash", "text": "Morning. From the backend side, the payment changes are finished. Testing is about eighty percent done."},
+  {"speaker": "Sarah", "text": "The mobile app is a bit behind. The login screen still crashes on older Android phones, so I wouldn't ship it this week."},
+  {"speaker": "David", "text": "How many users are still on those older phones?"},
+  {"speaker": "Sarah", "text": "Around twelve percent, based on last month's numbers. That's too many to ignore."},
+  {"speaker": "Anita", "text": "Agreed. So what if we release the web and backend changes on the twentieth, and move the mobile release to the following week?"},
+  {"speaker": "Bikash", "text": "That works for me. The backend doesn't depend on the new mobile build."},
+  {"speaker": "David", "text": "Fine by me too. But support needs to know about the split, otherwise customers will ask why the app looks different from the website."},
+  {"speaker": "Anita", "text": "Good point. David, can you write a short note for the support team by Thursday?"},
+  {"speaker": "David", "text": "Sure, I'll send it on Thursday morning."},
+  {"speaker": "Sarah", "text": "I'll fix the Android crash and have a test build ready by next Monday."},
+  {"speaker": "Bikash", "text": "And I'll finish the remaining payment tests by Wednesday, and share the results in the team channel."},
+  {"speaker": "Anita", "text": "Great. One more thing. The customer in Pokhara asked for the monthly report export. Do we have time for that?"},
+  {"speaker": "Bikash", "text": "Not in this release. It needs a new database table, and I don't want to rush that."},
+  {"speaker": "Anita", "text": "Okay. Then the report export goes into the next release. I'll tell the customer myself."},
+  {"speaker": "David", "text": "Should we also plan a short demo for the sales team after the release?"},
+  {"speaker": "Anita", "text": "Yes. Let's do the demo on the twenty second. Sarah, can you run it, since you know the new screens best?"},
+  {"speaker": "Sarah", "text": "Happy to. I'll prepare it once the Android fix is done."},
+  {"speaker": "Anita", "text": "Perfect. So to sum up, web and backend release on the twentieth, mobile the week after, and the report export moves to the next release. Thanks everyone."}
+ ],
+ "expected": {
+  "decisions": [
+   "Web and backend changes are released on the 20th",
+   "The mobile release moves to the following week because of the Android login crash",
+   "The monthly report export moves to the next release",
+   "A demo for the sales team is held on the 22nd"
+  ],
+  "action_items": [
+   {"owner": "David", "task": "Write a note for the support team about the split release", "deadline": "Thursday"},
+   {"owner": "Sarah", "task": "Fix the Android login crash and have a test build ready", "deadline": "next Monday"},
+   {"owner": "Bikash", "task": "Finish the remaining payment tests and share results in the team channel", "deadline": "Wednesday"},
+   {"owner": "Anita", "task": "Tell the Pokhara customer the report export moves to the next release", "deadline": ""},
+   {"owner": "Sarah", "task": "Run the sales demo", "deadline": "the 22nd"}
+  ]
+ }
+}

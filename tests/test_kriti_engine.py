@@ -92,3 +92,21 @@ def test_features_have_nemo_frame_count_and_normalisation():
     feats = fx(audio)
     assert feats.shape == (80, 32000 // 160 + 1)
     assert np.abs(feats.mean(axis=1)).max() < 1e-4
+
+
+def test_comfort_noise_only_under_unnaturally_clean_audio():
+    import numpy as np
+
+    from just_notes.stt.kriti_engine import comfort_noise
+
+    sr = 16000
+    speech = (0.2 * np.sin(np.arange(sr) * 2 * np.pi * 220 / sr)).astype(np.float32)
+    clean = np.concatenate([np.zeros(sr // 2, np.float32), speech])  # digital silence before speech
+    out = comfort_noise(clean)
+    assert out.shape == clean.shape
+    assert float(np.abs(out[: sr // 2]).max()) > 0  # the silence now has a faint hiss
+    assert float(np.abs(out[: sr // 2]).max()) < 0.05  # well under the speech
+    assert np.array_equal(comfort_noise(clean), out)  # same input, same output
+    noisy = clean + 0.02 * np.random.default_rng(1).standard_normal(len(clean)).astype(np.float32)
+    assert np.array_equal(comfort_noise(noisy), noisy)  # a real noise floor is left alone
+    assert np.array_equal(comfort_noise(np.zeros(100, np.float32)), np.zeros(100, np.float32))

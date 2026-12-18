@@ -162,6 +162,20 @@ class Speakers:
         return mapping
 
 
+def whisper_vocabulary(model_dir: str) -> frozenset:
+    """Common English words: Whisper's whole-word tokens (about 24,500). Used to tell real English inside a Nepali
+    sentence from Whisper's English-looking guesses at Nepali words."""
+    import json
+    import re
+    from pathlib import Path
+
+    try:
+        vocab = json.loads((Path(model_dir) / "tokenizer.json").read_text(encoding="utf-8"))["model"]["vocab"]
+    except Exception:
+        return frozenset()
+    return frozenset(t[1:].lower() for t in vocab if t.startswith("Ġ") and re.fullmatch(r"[A-Za-z]{2,}", t[1:]))
+
+
 class WhisperEnglish:
     """Whisper as the English side of Mixed routing when Apple speech isn't available (run from source).
     Same call as Apple's engine: word probabilities go into `confidences`."""
@@ -170,14 +184,28 @@ class WhisperEnglish:
         from faster_whisper import WhisperModel
 
         self.model = WhisperModel(model_dir, device="cpu", compute_type="int8")
+        self.vocabulary = whisper_vocabulary(model_dir)
+        self.hotwords: Optional[str] = None  # the custom glossary, so Whisper hears those names and terms
 
-    def transcribe(self, audio: np.ndarray, language: str = "en", confidences: Optional[list] = None, **_) -> str:
-        segments, _ = self.model.transcribe(audio, language="en", beam_size=1, word_timestamps=True,
-                                            condition_on_previous_text=False, temperature=0.0)
-        words = [w for s in segments for w in (s.words or [])]
+    supports_word_times = True  # Mixed puts its English words back inside Nepali sentences
+
+    def transcribe(self, audio: np.ndarray, language: str = "en", confidences: Optional[list] = None,
+                   words_out: Optional[list] = None, **_) -> str:
+        words = self._words(audio)
         if confidences is not None:
             confidences.extend(w.probability for w in words)
+        if words_out is not None:
+            words_out.extend((w.word.strip(), float(w.start), float(w.end), float(w.probability)) for w in words)
         return "".join(w.word for w in words).strip()
+
+    def _words(self, audio: np.ndarray) -> list:
+        # Capped at far more than anyone says: on Nepali speech Whisper can loop ("Please, please, ...") for hundreds
+        # of words, which also stalls the live transcript. (Whisper allows 448 tokens per window in all.)
+        segments, _ = self.model.transcribe(audio, language="en", beam_size=1, word_timestamps=True,
+                                            condition_on_previous_text=False, temperature=0.0,
+                                            max_new_tokens=min(400, int(len(audio) / 16000 * 8) + 16),
+                                            hotwords=self.hotwords or None)
+        return [w for s in segments for w in (s.words or [])]
 
 
 class _GrowAudioBuffer:
@@ -308,8 +336,8 @@ class LiveTranscriber:
             return (self.english.transcribe(piece, language="en", confidences=[]) or "").strip(), 1.0, "", speaker
         if self.language == "ne" or self.mixed is None:
             return "", 0.0, (self.kriti.transcribe(piece, language="ne") or "").strip(), speaker
-        english, confidence, devanagari = self.mixed.piece(piece)
-        return english, confidence, devanagari, speaker
+        english, confidence, devanagari, merged = self.mixed.piece(piece)
+        return english, confidence, devanagari, speaker, merged
 
     def _ingest_chunks(self, chunks: Sequence[AudioChunk], update: bool = True) -> None:
         unlabeled_added = False
@@ -415,13 +443,13 @@ class LiveTranscriber:
             else:
                 flat.append((start, end, payload))
         out = []
-        for start, end, (english, confidence, devanagari, speaker) in flat:
+        for start, end, (english, confidence, devanagari, speaker, *merged) in flat:
             if self.language == "en":
                 text, lang = english, "en"
             elif self.language == "ne" or self.mixed is None:
                 text, lang = devanagari, "ne"
             else:
-                seg = MixedTranscriber.timed_segments([(start, end, (english, confidence, devanagari))])
+                seg = MixedTranscriber.timed_segments([(start, end, (english, confidence, devanagari, *merged))])
                 text, lang = (seg[0][2], seg[0][3]) if seg else ("", "ne")
             if text:
                 out.append(Line(start / SAMPLE_RATE, end / SAMPLE_RATE, text, lang, speaker))

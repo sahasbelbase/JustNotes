@@ -117,3 +117,16 @@ def test_rewrite_notes_sends_renamed_speakers_to_model(tmp_path, monkeypatch):
     # Original transcript stored in SQLite retains original speaker keys for re-renaming
     assert [t["speaker"] for t in store.get(nid)["transcript"]] == ["S1", "S2"]
 
+
+
+def test_no_notes_model_is_not_a_failure(tmp_path, monkeypatch):
+    """Windows has no built-in notes model: the meeting is a ready transcript waiting for note writing, not "failed"."""
+    store = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(pipeline, "_has_notes_backend", lambda settings, path: False)
+    note_id = store.add("Sync", status="recording")
+    said = []
+    pipeline.finish_recording(store, note_id, np.zeros(16000, np.float32), [Line(0, 1, "Hi", "en", "S1")],
+                              Settings(keep_audio="never"), Writer(), progress=said.append)
+    note = store.get(note_id)
+    assert note["status"] == "needs_model" and note["transcript"][0]["text"] == "Hi" and note["notes"] is None
+    assert said and "Settings" in said[0] and "Mac" not in said[0]

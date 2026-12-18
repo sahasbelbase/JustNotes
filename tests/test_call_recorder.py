@@ -84,7 +84,7 @@ def _make_fake_pyaudiowpatch(
 def test_call_audio_availability():
     avail = is_call_audio_available()
     assert isinstance(avail, bool)
-    if avail:
+    if avail and sys.platform == "darwin":  # macOS records calls with a helper program; Windows uses WASAPI, no helper
         bin_path = get_call_audio_bin()
         assert bin_path is not None
         assert bin_path.exists()

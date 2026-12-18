@@ -424,15 +424,18 @@ class NotePage(QWidget):
         self._update_contribute_button()
         self.page.addLayout(top)
 
-        if note["status"] in ("recording", "transcribing", "writing", "failed"):
+        if note["status"] in ("recording", "transcribing", "writing", "failed", "needs_model"):
             banner = Card("surfaceRaised")
             row = QHBoxLayout()
             text = {"recording": "Still recording.", "transcribing": "Writing the transcript on this device…",
                     "writing": "Writing the notes… The transcript is ready below.",
-                    "failed": "The notes couldn't be written. The transcript is safe."}[note["status"]]
+                    "failed": "The notes couldn't be written. The transcript is safe.",
+                    "needs_model": "The transcript is ready. To get a summary, decisions and action items, set up note "
+                                   "writing in Settings, then press Write notes."}[note["status"]]
             row.addWidget(label(text, wrap=True), 1)
-            if note["status"] == "failed":
-                row.addWidget(button("Try again", "primaryBtn", on_click=lambda: self.rewrite.emit(self.note_id)))
+            if note["status"] in ("failed", "needs_model"):
+                row.addWidget(button("Try again" if note["status"] == "failed" else "Write notes", "primaryBtn",
+                                     on_click=lambda: self.rewrite.emit(self.note_id)))
             banner.box.addLayout(row)
             self.page.addWidget(banner)
 

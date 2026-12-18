@@ -153,3 +153,88 @@ def test_runs_already_translated_are_not_translated_again():
     text, ok, _ = translate_segments(run_local, segments, done)
     assert ok and text == "Hello, how are you? I'm hungry. done."
     assert calls == ["en"]
+
+
+def test_invented_english_from_whisper_is_not_used():
+    """Whisper looped "Please, please, ..." on a Nepali stretch of a simulated meeting; Kriti's text must win."""
+    from just_notes.stt.mixed import MixedTranscriber, looks_invented
+
+    loop = "Please, " * 150
+    assert looks_invented(loop, 4.0)
+    assert looks_invented("one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                          "fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two", 2.0)  # too fast
+    assert not looks_invented("How slow are we talking about? On my machine it took almost five seconds.", 4.0)
+    assert not looks_invented("No, no, no, that's not it.", 2.0)  # real repetition, too short to be a loop
+    seg = MixedTranscriber.timed_segments([(0, 64000, (loop, 0.95, "साँझ सबैले कम्प्युटर बन्द गर्नुपर्छ"))])
+    assert seg == [(0, 64000, "साँझ सबैले कम्प्युटर बन्द गर्नुपर्छ", "ne")]
+
+
+VOCAB = frozenset("dashboard database update client seconds query translate sure take can it ali sake go china".split())
+
+
+def test_english_words_inside_a_nepali_sentence_are_put_back():
+    from just_notes.stt.mixed import merge_english_words
+
+    kriti = [("हो", 0.0, 0.3), ("करिब", 0.4, 0.8), ("५", 0.9, 1.1), ("सेकेन्ड", 1.2, 1.8), ("लाग्छ", 1.9, 2.3)]
+    english = [("Ho,", 0.0, 0.3, 0.3), ("carry", 0.4, 0.8, 0.4), ("5", 0.9, 1.1, 0.6), ("seconds", 1.2, 1.8, 0.92),
+               ("lack", 1.9, 2.3, 0.5)]
+    assert merge_english_words("हो करिब ५ सेकेन्ड लाग्छ", kriti, english, VOCAB) == "हो करिब ५ seconds लाग्छ"
+
+
+def test_a_nepali_ending_stays_on_the_english_word():
+    from just_notes.stt.mixed import merge_english_words
+
+    kriti = [("म", 0.0, 0.2), ("डास्टबर्डको", 0.3, 1.2), ("अपडेट", 1.3, 1.8), ("दिन्छु", 1.9, 2.4)]
+    english = [("my", 0.0, 0.2, 0.4), ("dashboard", 0.3, 1.0, 0.88), ("call", 1.0, 1.2, 0.3), ("update", 1.3, 1.8, 0.81),
+               ("Dintu", 1.9, 2.4, 0.75)]
+    assert merge_english_words("म डास्टबर्डको अपडेट दिन्छु", kriti, english, VOCAB) == "म dashboard को update दिन्छु"
+
+
+def test_nepali_words_whisper_heard_as_english_stay_nepali():
+    """Whisper writes Nepali as English-looking words that sound like Kriti's: "Dintu", "Ali", "go if China"."""
+    from just_notes.stt.mixed import merge_english_words
+
+    kriti = [("अझै", 0.0, 0.4), ("अलि", 0.5, 0.8), ("अहिलेको", 0.9, 1.5), ("इफै", 1.6, 2.0), ("छैन", 2.1, 2.4)]
+    english = [("Ajay", 0.0, 0.4, 0.6), ("Ali", 0.5, 0.8, 0.8), ("go", 0.9, 1.5, 0.7), ("if", 1.6, 1.8, 0.7),
+               ("China", 1.8, 2.4, 0.75)]
+    text = "अझै अलि अहिलेको इफै छैन"
+    assert merge_english_words(text, kriti, english, VOCAB) == text
+    assert merge_english_words(text, kriti, english, None) == text  # no vocabulary: nothing merged
+
+
+def test_merging_never_drops_a_word():
+    """Sure's time window also covered Kriti's आई; आई must not vanish with it."""
+    from just_notes.stt.mixed import merge_english_words
+
+    kriti = [("स्योर", 0.0, 0.5), ("आई", 0.45, 0.7), ("क्यान", 0.75, 1.1), ("टेक", 1.15, 1.4), ("इट", 1.45, 1.6)]
+    english = [("Sure,", 0.0, 0.55, 0.95), ("I", 0.55, 0.7, 0.6), ("can", 0.75, 1.1, 0.95), ("take", 1.15, 1.4, 0.95),
+               ("it.", 1.45, 1.6, 0.95)]
+    out = merge_english_words("स्योर आई क्यान टेक इट", kriti, english, VOCAB)
+    assert out.split()[1] == "आई" and len(out.split()) == 5
+
+
+def test_kriti_reports_word_times_with_the_same_text(monkeypatch):
+    """transcribe_timed() must give exactly transcribe()'s text, so routing doesn't change."""
+    import numpy as np
+
+    from just_notes.stt.kriti_onnx import KritiOnnx
+
+    model = KritiOnnx.__new__(KritiOnnx)
+    model.tokens = ["▁हो", "▁कर", "िब", "▁छ"]
+    model.blank = 4
+    model.head = None
+    model.features = lambda audio: np.zeros((80, 100), np.float32)
+    model.encode = lambda feats: np.zeros((512, 25), np.float32)
+
+    def greedy(encoded, frames=None):
+        ids, at = [0, 1, 2, 3], [2, 8, 9, 20]
+        if frames is not None:
+            frames.extend(at)
+        return ids
+
+    model.greedy_ids = greedy
+    audio = np.zeros(16000, np.float32)
+    text, words = model.transcribe_timed(audio)
+    assert text == model.transcribe(audio) == "हो करिब छ"
+    assert [w for w, _, _ in words] == ["हो", "करिब", "छ"]
+    assert words[1][1] == 8 * 0.04 and abs(words[1][2] - 10 * 0.04) < 1e-9  # 25 frames over 1 s

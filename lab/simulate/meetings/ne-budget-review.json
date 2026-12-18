@@ -1,0 +1,42 @@
+{
+ "id": "ne-budget-review",
+ "title": "मासिक बजेट बैठक",
+ "language": "ne",
+ "speakers": {
+  "राम": {"voice": "ne-NP-SagarNeural"},
+  "सीता": {"voice": "ne-NP-HemkalaNeural"},
+  "हरि": {"voice": "hi-IN-MadhurNeural"}
+ },
+ "turns": [
+  {"speaker": "राम", "text": "नमस्कार सबैलाई। आजको बैठकमा हामी यो महिनाको बजेट र आउने महिनाको योजनाबारे कुरा गर्छौं।"},
+  {"speaker": "सीता", "text": "नमस्कार। यो महिना कार्यालयको खर्च अनुमानभन्दा अलि बढी भयो। बिजुली र इन्टरनेटको बिल धेरै आयो।"},
+  {"speaker": "हरि", "text": "कति बढी भयो त?"},
+  {"speaker": "सीता", "text": "करिब पन्ध्र हजार रुपैयाँ बढी। जम्मा खर्च एक लाख बीस हजार भयो।"},
+  {"speaker": "राम", "text": "इन्टरनेटको बिल किन बढ्यो? हामीले नयाँ योजना लिएका थियौं र?"},
+  {"speaker": "हरि", "text": "हो, गत महिना हामीले छिटो इन्टरनेट लियौं। त्यसको शुल्क अलि बढी छ, तर काम धेरै छिटो भएको छ।"},
+  {"speaker": "राम", "text": "ठीक छ। तर बिजुलीको खर्च घटाउनुपर्छ। साँझ सबैले कम्प्युटर र बत्ती बन्द गर्नुपर्छ।"},
+  {"speaker": "सीता", "text": "म सबै कर्मचारीलाई यसबारे सूचना पठाउँछु। आइतबारसम्म पठाइसक्छु।"},
+  {"speaker": "हरि", "text": "अर्को कुरा, आउने महिना हामीलाई दुई वटा नयाँ ल्यापटप चाहिन्छ। नयाँ कर्मचारी आउँदै छन्।"},
+  {"speaker": "राम", "text": "एउटा ल्यापटपको कति पर्छ?"},
+  {"speaker": "हरि", "text": "राम्रो ल्यापटप करिब नब्बे हजारको पर्छ। दुई वटाको एक लाख असी हजार।"},
+  {"speaker": "राम", "text": "त्यो अलि महँगो भयो। तीन वटा पसलबाट मूल्य ल्याउनुहोस्, अनि हामी सस्तो र राम्रो छान्छौं।"},
+  {"speaker": "हरि", "text": "हुन्छ। म बुधबारसम्म तीन वटा पसलको मूल्य ल्याउँछु।"},
+  {"speaker": "सीता", "text": "अनि कर्मचारीको तलब यस पटक पच्चीस गते नै दिन सकिन्छ। बैंकमा पैसा तयार छ।"},
+  {"speaker": "राम", "text": "राम्रो। तलब पच्चीस गते नै दिने। सीता, तपाईंले बैंकको काम मिलाउनुहोला।"},
+  {"speaker": "सीता", "text": "हुन्छ, म चौबीस गते बैंक जान्छु।"},
+  {"speaker": "राम", "text": "ठीक छ। त्यसो भए आजको निर्णय यस्तो भयो। बिजुली खर्च घटाउने, ल्यापटपको मूल्य तुलना गर्ने, र तलब पच्चीस गते दिने। धन्यवाद सबैलाई।"}
+ ],
+ "expected": {
+  "decisions": [
+   "Electricity costs must come down; everyone switches off computers and lights in the evening",
+   "Two new laptops are bought only after comparing prices from three shops",
+   "Staff salaries are paid on the 25th"
+  ],
+  "action_items": [
+   {"owner": "सीता", "task": "Send all staff a notice about saving electricity", "deadline": "Sunday"},
+   {"owner": "हरि", "task": "Bring laptop prices from three shops", "deadline": "Wednesday"},
+   {"owner": "सीता", "task": "Arrange the salary payment with the bank (go to the bank on the 24th)", "deadline": "24th"}
+  ],
+  "facts": ["Office spending was about 15,000 rupees over the estimate", "Total spending was 120,000 rupees", "One laptop costs about 90,000 rupees"]
+ }
+}

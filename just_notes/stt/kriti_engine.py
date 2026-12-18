@@ -34,6 +34,27 @@ KRITI_FILES = (
 KRITI_DOWNLOAD_MB = 475
 
 
+# Kriti was trained on audio that always has some noise between words. Unnaturally clean silence (online-call
+# audio, noise-suppressed laptop mics) makes it drop the first words of a stretch: on a simulated Nepali meeting
+# the character error went 9.5% (room noise) -> 19.9% (digital silence) -> 8.0% with this faint hiss under it
+# (lab/simulate). Audio that already has a noise floor is left untouched.
+COMFORT_NOISE_DB = 30.0  # below the loud part of the stretch
+
+
+def comfort_noise(audio: np.ndarray) -> np.ndarray:
+    a = np.asarray(audio, dtype=np.float32)
+    if len(a) < 3200:
+        return a
+    frames = a[: len(a) // 320 * 320].reshape(-1, 320)  # 20 ms frames
+    rms = np.sqrt((frames ** 2).mean(axis=1))
+    loud = float(np.percentile(rms, 95))
+    floor = loud * 10 ** (-COMFORT_NOISE_DB / 20)
+    if loud < 1e-4 or float(np.percentile(rms, 10)) >= floor:
+        return a
+    rng = np.random.default_rng(len(a))  # the same stretch always gets the same hiss
+    return a + (floor * rng.standard_normal(len(a))).astype(np.float32)
+
+
 def kriti_model_dir(models_dir: Path) -> Path:
     return models_dir / f"kriti-{KRITI_RELEASE_TAG}"
 
@@ -155,10 +176,23 @@ class KritiEngine(STTEngine):
             with self._lock:
                 if self._model is None and not self.load():
                     return ""
-                return self._model.transcribe(np.asarray(audio, dtype=np.float32))
+                return self._model.transcribe(comfort_noise(audio))
         except Exception as e:
             print(f"[Kriti] Transcription error: {e}", file=sys.stderr)
             return ""
+
+    def transcribe_timed(self, audio: np.ndarray) -> tuple:
+        """(text, [(word, start_sec, end_sec)]), the text identical to transcribe()'s."""
+        if audio is None or len(audio) == 0 or not self.load():
+            return "", []
+        try:
+            with self._lock:
+                if self._model is None and not self.load():
+                    return "", []
+                return self._model.transcribe_timed(comfort_noise(audio))
+        except Exception as e:
+            print(f"[Kriti] Transcription error: {e}", file=sys.stderr)
+            return "", []
 
     def unload(self) -> None:
         with self._lock:

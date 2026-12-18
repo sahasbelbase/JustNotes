@@ -275,8 +275,9 @@ def finish_recording(store: Store, note_id: int, audio: np.ndarray, lines: List[
         return
     path = notes_model_path(settings)
     if not _has_notes_backend(settings, path):
-        store.update(note_id, status="failed")
-        progress("No notes model on this Mac yet")
+        # Not a failure: the transcript is complete, notes wait for a note-writing model (none yet, e.g. on Windows)
+        store.update(note_id, status="needs_model")
+        progress("Transcript ready. Set up note writing in Settings to get notes.")
         return
     write_notes(store, note_id, transcript, path, writer, progress, settings=settings)
 
@@ -289,9 +290,9 @@ def rewrite_notes(store: Store, note_id: int, settings: Settings, writer: NotesW
     if note is None or not note["transcript"]:
         return
     if not _has_notes_backend(settings, path):
-        if note.get("status") == "writing":
-            store.update(note_id, status="failed")
-        progress("No notes model available")
+        if note.get("status") in ("writing", "failed"):
+            store.update(note_id, status="needs_model")
+        progress("Set up note writing in Settings to get notes.")
         return
     store.update(note_id, status="writing")
     names = note.get("speakers") or {}

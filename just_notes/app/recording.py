@@ -213,6 +213,10 @@ class RecordingPage(QWidget):
             self.engine_note.setText(problem)
             return
         kriti, english, recognizer = self.engines.get()
+        if english is not None and hasattr(english, "hotwords"):  # the custom glossary: names and terms heard right
+            from ..notes.summarize import glossary_terms
+
+            english.hotwords = ", ".join(glossary_terms(self.settings.names_and_words)) or None
         from ..audio.voice_profile import VoiceProfile, load_team_voiceprints
 
         profile = VoiceProfile.load()
